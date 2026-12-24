@@ -16,9 +16,9 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class AutomixQueueLookaheadTest {
     @Test
-    fun analyzesNextTrackAndPromotesVerifiedCandidate() =
-        runTest {
-            val dispatcher = StandardTestDispatcher(testScheduler)
+    fun analyzesNextTrackAndPromotesVerifiedCandidate() {
+        val dispatcher = StandardTestDispatcher()
+        runTest(dispatcher) {
             val pcm120 = generateClickTrack(120f, 22_050, durationSeconds = 10)
             val pcm124 = generateClickTrack(124f, 22_050, durationSeconds = 10)
             val manager =
@@ -62,6 +62,7 @@ class AutomixQueueLookaheadTest {
                 ),
             )
             advanceUntilIdle()
+            testScheduler.runCurrent()
 
             val candidate = assertNotNull(lookahead.transitionCandidate.value)
             assertEquals("a", candidate.outgoingSongId)
@@ -77,6 +78,7 @@ class AutomixQueueLookaheadTest {
             assertEquals(TransitionType.BEATMATCH_EQ_SWAP, candidate.plan.type)
             lookahead.stopObserving()
         }
+    }
 
     @Test
     fun respectsRepeatOneStopAfterCurrentAndRepeatAllWrap() =
