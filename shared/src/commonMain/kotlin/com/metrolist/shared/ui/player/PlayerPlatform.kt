@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.Dp
 import com.metrolist.shared.api.artwork.CanvasContentSource
 import com.metrolist.shared.api.artwork.YouTubeCanvasClip
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.automix.AutomixUiState
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.settings.SettingsPageId
 import com.metrolist.shared.viewmodels.PlayerViewModel
@@ -44,6 +45,9 @@ interface PlayerPlatform {
 
     @Composable
     fun artworkCrossfade(currentSongId: String?): PlayerArtworkCrossfade
+
+    @Composable
+    fun automixStatus(): AutomixUiState = AutomixUiState()
 
     @Composable
     fun rememberCastDialogLauncher(onShowCastDialog: () -> Unit): () -> Unit

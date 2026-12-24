@@ -16,6 +16,7 @@ import com.metrolist.shared.api.lyrics.AiProviderPreset
 import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.auth.hasSupportedYouTubeAuthCookie
 import com.metrolist.shared.backup.AutoBackupFrequency
+import com.metrolist.shared.playback.automix.AutomixMixStyle
 import com.metrolist.shared.constants.ActiveLyricsAboveArtworkKey
 import com.metrolist.shared.constants.ActiveLyricsTextPositionKey
 import com.metrolist.shared.constants.AiSlopBlocklistCacheKey
@@ -559,6 +560,12 @@ class Settings(
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
     var automixEnabled by preference(false)
+    var automixDurationSeconds by preference(10f)
+    var automixMixStyle by preference(AutomixMixStyle.BALANCED)
+    var automixBpmMatchingEnabled by preference(true)
+    var automixDjEqEnabled by preference(true)
+    var automixBassSwapEnabled by preference(true)
+    var automixCrossfadeFallbackEnabled by preference(true)
     var audioOffloadFailedBuild by preference(AudioOffloadFailedBuildKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)

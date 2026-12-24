@@ -2,7 +2,7 @@ name: Automix Phase 1 Tests
 
 on:
   push:
-    branches: [feat/automix-phase1, feat/automix-phase2, feat/automix-phase3a, feat/automix-phase3b]
+    branches: [feat/automix-phase1, feat/automix-phase2, feat/automix-phase3a, feat/automix-phase3b, feat/automix-phase3c]
   workflow_dispatch:
 
 permissions:
@@ -56,7 +56,7 @@ jobs:
 
   android:
     name: Android Automix Build & Tests
-    if: github.ref_name == 'feat/automix-phase3a' || github.ref_name == 'feat/automix-phase3b'
+    if: github.ref_name == 'feat/automix-phase3a' || github.ref_name == 'feat/automix-phase3b' || github.ref_name == 'feat/automix-phase3c'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -105,7 +105,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Assemble debug APK for real-device testing
-        if: github.ref_name == 'feat/automix-phase3b'
+        if: github.ref_name == 'feat/automix-phase3b' || github.ref_name == 'feat/automix-phase3c'
         env:
           CI: 'false'
           JAVA_TOOL_OPTIONS: -Djava.awt.headless=true
@@ -114,9 +114,9 @@ jobs:
         run: ./gradlew :androidApp:assembleStandardDebug --no-daemon
 
       - name: Upload debug APK artifact
-        if: github.ref_name == 'feat/automix-phase3b' && success()
+        if: (github.ref_name == 'feat/automix-phase3b' || github.ref_name == 'feat/automix-phase3c') && success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: automix-phase3b-debug-apk
+          name: ${{ github.ref_name == 'feat/automix-phase3c' && 'automix-phase3c-debug-apk' || 'automix-phase3b-debug-apk' }}
           path: androidApp/build/outputs/apk/standard/debug/*.apk
           if-no-files-found: warn

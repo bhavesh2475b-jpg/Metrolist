@@ -1,7 +1,10 @@
 package com.metrolist.android.playback
 
 import com.metrolist.shared.playback.automix.AnalysisCoverage
+import com.metrolist.shared.playback.automix.AutomixConfig
+import com.metrolist.shared.playback.automix.AutomixMixStyle
 import com.metrolist.shared.playback.automix.AutomixPcmSource
+import com.metrolist.shared.playback.automix.AutomixStatus
 import com.metrolist.shared.playback.automix.DualDeckEqState
 import com.metrolist.shared.playback.automix.LookaheadQueueSnapshot
 import com.metrolist.shared.playback.automix.LookaheadRepeatMode
@@ -225,6 +228,95 @@ class AndroidAutomixCoordinatorIntegrationTest {
             advanceUntilIdle()
             assertEquals(0, loadCalls)
             assertNull(coordinator.activePlanFor("a", "b"))
+            coordinator.stop()
+        }
+    }
+
+    @Test
+    fun liveConfigTogglesAndUiStateLifecycleReflectUserControls() {
+        val dispatcher = StandardTestDispatcher()
+        runTest(dispatcher) {
+            var config = AutomixConfig(enabled = false)
+
+            val coordinator =
+                AndroidAutomixCoordinator(
+                    scope = backgroundScope,
+                    pcmProvider =
+                        AndroidAutomixPcmProvider(
+                            cachedPcmLookup = { track ->
+                                val pcm = if (track.songId == "a") pcm120 else pcm124
+                                AutomixPcmSource(
+                                    samples = pcm,
+                                    sampleRateHz = 22_050,
+                                    channelCount = 1,
+                                    coverage = AnalysisCoverage.COMPLETE,
+                                )
+                            },
+                        ),
+                    automixEnabled = { config.enabled },
+                    configProvider = { config },
+                    analyzerDispatcher = dispatcher,
+                )
+
+            coordinator.start()
+            assertEquals(AutomixStatus.DISABLED, coordinator.uiState.value.status)
+
+            // Enable Automix with BPM matching & fallback on.
+            config = AutomixConfig(enabled = true, mixStyle = AutomixMixStyle.BEATMATCH)
+            coordinator.updateIncomingMetadata(title = "Track B", artist = "Artist B")
+            assertEquals(AutomixStatus.PREPARING, coordinator.uiState.value.status)
+            assertEquals("Track B", coordinator.uiState.value.incomingTitle)
+
+            coordinator.onQueueChanged(
+                LookaheadQueueSnapshot(
+                    entries = listOf(LookaheadTrack(1L, "a", 12_000L), LookaheadTrack(2L, "b", 12_000L)),
+                    currentIndex = 0,
+                ),
+            )
+            advanceUntilIdle()
+            assertEquals(AutomixStatus.READY, coordinator.uiState.value.status)
+
+            val matchedPlan = assertNotNullAndReturn(coordinator.activePlanFor("a", "b"))
+            assertNotNull(matchedPlan.incomingTempoRatio)
+
+            // Disable BPM matching live: planner and sync speed stay at user speed.
+            config = config.copy(bpmMatchingEnabled = false)
+            val unmatchedPlan = assertNotNullAndReturn(coordinator.activePlanFor("a", "b"))
+            assertNull(unmatchedPlan.incomingTempoRatio)
+            assertEquals(1.0f, coordinator.incomingPlaybackSpeed(matchedPlan, 0.2f, 1.0f), 1e-4f)
+
+            // Disable DJ EQ live: curves return flat identity.
+            config = config.copy(djEqEnabled = false)
+            assertEquals(DualDeckEqState.IDENTITY, coordinator.eqStateAt(matchedPlan, 0.2f))
+
+            // Mixing progress updates UI state cleanly.
+            coordinator.updateMixingProgress(0.45f, title = "Track B", artist = "Artist B", transitionType = matchedPlan.type)
+            assertEquals(AutomixStatus.MIXING, coordinator.uiState.value.status)
+            assertEquals(0.45f, coordinator.uiState.value.progress, 1e-4f)
+
+            // Disabling crossfade fallback blocks fallback when no verified plan matches.
+            config = config.copy(crossfadeFallbackEnabled = false)
+            assertFalse(
+                coordinator.shouldStartTransition(
+                    outgoingSongId = "x",
+                    incomingSongId = "y",
+                    outgoingPositionMs = 11_000L,
+                    outgoingDurationMs = 12_000L,
+                    isPlaying = true,
+                    isCrossfading = false,
+                    isGapless = false,
+                    repeatMode = LookaheadRepeatMode.OFF,
+                    stopAfterCurrentSong = false,
+                    fallbackCrossfadeEnabled = true,
+                    fallbackCrossfadeDurationMs = 4_000L,
+                ),
+            )
+
+            // Disabling Automix master switch safely returns UI state to DISABLED.
+            config = config.copy(enabled = false)
+            coordinator.clearTransition()
+            assertEquals(AutomixStatus.DISABLED, coordinator.uiState.value.status)
+            assertNull(coordinator.uiState.value.incomingTitle)
             coordinator.stop()
         }
     }

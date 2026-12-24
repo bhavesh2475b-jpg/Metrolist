@@ -85,4 +85,31 @@ class AutomixDjEqTest {
         filter.reset()
         assertEquals(DjEqGains.IDENTITY, filter.currentState())
     }
+
+    @Test
+    fun respectsDjEqBassSwapAndMixStyleSettings() {
+        val plan =
+            TransitionPlan(
+                outgoingSongId = "a",
+                incomingSongId = "b",
+                type = TransitionType.BEATMATCH_EQ_SWAP,
+                confidence = AnalysisConfidence.HIGH,
+                outgoingCueMs = 170_000L,
+                incomingCueMs = 0L,
+                transitionDurationMs = 10_000L,
+                eqBassSwapProgress = 0.5f,
+            )
+        // Disabling DJ EQ always returns identity across the transition.
+        assertEquals(DualDeckEqState.IDENTITY, AutomixDjEqCurves.stateAt(plan, 0.2f, djEqEnabled = false))
+
+        // Disabling bass swap leaves low-end flat while still shaping overlap headroom.
+        val noBassSwap = AutomixDjEqCurves.stateAt(plan, 0.1f, djEqEnabled = true, bassSwapEnabled = false)
+        assertEquals(0.0, noBassSwap.incoming.lowDb)
+        assertEquals(0.0, noBassSwap.outgoing.lowDb)
+
+        // Smooth style uses gentler low-cut than balanced style at transition entry.
+        val balancedStart = AutomixDjEqCurves.stateAt(plan, 0.0f, mixStyle = AutomixMixStyle.BALANCED)
+        val smoothStart = AutomixDjEqCurves.stateAt(plan, 0.0f, mixStyle = AutomixMixStyle.SMOOTH)
+        assertTrue(smoothStart.incoming.lowDb > balancedStart.incoming.lowDb)
+    }
 }

@@ -70,12 +70,21 @@ object AutomixDjEqCurves {
     fun stateAt(
         plan: TransitionPlan?,
         progress: Float,
+        mixStyle: AutomixMixStyle = AutomixMixStyle.BALANCED,
+        djEqEnabled: Boolean = true,
+        bassSwapEnabled: Boolean = true,
     ): DualDeckEqState {
-        if (plan == null) return DualDeckEqState.IDENTITY
+        if (plan == null || !djEqEnabled) return DualDeckEqState.IDENTITY
         val p = progress.coerceIn(0f, 1f).toDouble()
         return when (plan.type) {
-            TransitionType.BEATMATCH_EQ_SWAP -> beatmatchEqSwap(p, (plan.eqBassSwapProgress ?: 0.5f).toDouble())
-            TransitionType.HARMONIC_PHRASE_BLEND -> phraseBlend(p)
+            TransitionType.BEATMATCH_EQ_SWAP ->
+                beatmatchEqSwap(
+                    p = p,
+                    swapCenter = (plan.eqBassSwapProgress ?: 0.5f).toDouble(),
+                    mixStyle = mixStyle,
+                    bassSwapEnabled = bassSwapEnabled,
+                )
+            TransitionType.HARMONIC_PHRASE_BLEND -> phraseBlend(p, bassSwapEnabled = bassSwapEnabled)
             TransitionType.ENERGY_CROSSFADE,
             TransitionType.STANDARD_CROSSFADE,
             TransitionType.CUT,
@@ -86,25 +95,37 @@ object AutomixDjEqCurves {
     private fun beatmatchEqSwap(
         p: Double,
         swapCenter: Double,
+        mixStyle: AutomixMixStyle,
+        bassSwapEnabled: Boolean,
     ): DualDeckEqState {
+        val halfWidth =
+            when (mixStyle) {
+                AutomixMixStyle.BEATMATCH -> 0.10
+                AutomixMixStyle.BALANCED -> BASS_SWAP_HALF_WIDTH
+                AutomixMixStyle.SMOOTH -> 0.22
+            }
+        val lowCutDb = if (mixStyle == AutomixMixStyle.SMOOTH) -14.0 else LOW_CUT_DB
+        val midCutDb = if (mixStyle == AutomixMixStyle.SMOOTH) -9.0 else MID_CUT_DB
+        val highCutDb = if (mixStyle == AutomixMixStyle.SMOOTH) -7.0 else HIGH_CUT_DB
+
         val center = swapCenter.coerceIn(0.25, 0.75)
-        val swapStart = (center - BASS_SWAP_HALF_WIDTH).coerceAtLeast(0.0)
-        val swapEnd = (center + BASS_SWAP_HALF_WIDTH).coerceAtMost(1.0)
+        val swapStart = (center - halfWidth).coerceAtLeast(0.0)
+        val swapEnd = (center + halfWidth).coerceAtMost(1.0)
         val swapT = smoothstep(swapStart, swapEnd, p)
 
-        // Incoming enters bass-cut; outgoing cuts bass during the swap window.
-        val incomingLowDb = LOW_CUT_DB * (1.0 - swapT)
-        val outgoingLowDb = LOW_CUT_DB * swapT
+        // Incoming enters bass-cut; outgoing cuts bass during the swap window when bass swap is enabled.
+        val incomingLowDb = if (bassSwapEnabled) lowCutDb * (1.0 - swapT) else 0.0
+        val outgoingLowDb = if (bassSwapEnabled) lowCutDb * swapT else 0.0
 
         // Outgoing mids/highs attenuate smoothly over the second half of the overlap.
         val outTailT = smoothstep(0.45, 1.0, p)
-        val outgoingMidDb = MID_CUT_DB * outTailT
-        val outgoingHighDb = HIGH_CUT_DB * outTailT
+        val outgoingMidDb = midCutDb * outTailT
+        val outgoingHighDb = highCutDb * outTailT
 
         // Incoming mids/highs open quickly over the first third.
         val inIntroT = smoothstep(0.0, 0.35, p)
-        val incomingMidDb = (MID_CUT_DB * 0.5) * (1.0 - inIntroT)
-        val incomingHighDb = (HIGH_CUT_DB * 0.4) * (1.0 - inIntroT)
+        val incomingMidDb = (midCutDb * 0.5) * (1.0 - inIntroT)
+        val incomingHighDb = (highCutDb * 0.4) * (1.0 - inIntroT)
 
         // Smooth bell-shaped headroom reduction peaking at mid-transition to guard PCM16 summing.
         val overlap = 4.0 * p * (1.0 - p)
@@ -128,13 +149,28 @@ object AutomixDjEqCurves {
         )
     }
 
-    private fun phraseBlend(p: Double): DualDeckEqState {
+    private fun phraseBlend(
+        p: Double,
+        bassSwapEnabled: Boolean = true,
+    ): DualDeckEqState {
         val lowSwapT = smoothstep(0.3, 0.7, p)
         val overlap = 4.0 * p * (1.0 - p)
         val compensationDb = cleanZero((MAX_OVERLAP_COMPENSATION_DB * 0.65) * overlap)
         return DualDeckEqState(
-            outgoing = DjEqGains(lowDb = cleanZero(-9.0 * lowSwapT), midDb = 0.0, highDb = 0.0, compensationDb = compensationDb),
-            incoming = DjEqGains(lowDb = cleanZero(-9.0 * (1.0 - lowSwapT)), midDb = 0.0, highDb = 0.0, compensationDb = compensationDb),
+            outgoing =
+                DjEqGains(
+                    lowDb = if (bassSwapEnabled) cleanZero(-9.0 * lowSwapT) else 0.0,
+                    midDb = 0.0,
+                    highDb = 0.0,
+                    compensationDb = compensationDb,
+                ),
+            incoming =
+                DjEqGains(
+                    lowDb = if (bassSwapEnabled) cleanZero(-9.0 * (1.0 - lowSwapT)) else 0.0,
+                    midDb = 0.0,
+                    highDb = 0.0,
+                    compensationDb = compensationDb,
+                ),
         )
     }
 

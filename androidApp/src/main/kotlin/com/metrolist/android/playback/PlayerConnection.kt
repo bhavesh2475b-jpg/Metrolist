@@ -38,6 +38,7 @@ import com.metrolist.shared.playback.MusicQueueState
 import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.playback.PlayerSession
 import com.metrolist.shared.playback.QUEUE_SOURCE_ADDED_MANUALLY
+import com.metrolist.shared.playback.automix.AutomixUiState
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.playback.QueueUndo
 import com.metrolist.shared.playback.SleepTimerState
@@ -328,6 +329,9 @@ class PlayerConnection(
     private val crossfadeStateValue = MutableStateFlow<AndroidCrossfadeState?>(null)
     internal val crossfadeState: StateFlow<AndroidCrossfadeState?> = crossfadeStateValue.asStateFlow()
 
+    private val automixStateValue = MutableStateFlow(AutomixUiState())
+    internal val automixState: StateFlow<AutomixUiState> = automixStateValue.asStateFlow()
+
     private val _isVideoViewerVisible = MutableStateFlow(Settings.shared.videoViewerVisible)
     override val isVideoViewerVisible: StateFlow<Boolean> = _isVideoViewerVisible.asStateFlow()
 
@@ -469,6 +473,7 @@ class PlayerConnection(
         musicService = null
         pendingCommands.disconnected()
         crossfadeStateValue.value = null
+        automixStateValue.value = AutomixUiState()
         updatePlaybackState(Player.STATE_IDLE)
         _isConnected.value = false
         _isPlaying.value = false
@@ -771,6 +776,11 @@ class PlayerConnection(
         scope.launch {
             service.crossfadeState.collect { transition ->
                 crossfadeStateValue.value = transition
+            }
+        }
+        scope.launch {
+            service.automixState.collect { state ->
+                automixStateValue.value = state
             }
         }
         scope.launch {

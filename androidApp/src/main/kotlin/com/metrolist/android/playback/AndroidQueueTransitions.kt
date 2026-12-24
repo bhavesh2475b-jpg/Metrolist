@@ -17,6 +17,8 @@ import com.metrolist.shared.playback.PlaybackCrossfadeController
 import com.metrolist.shared.playback.PlaybackCrossfadeSkip
 import com.metrolist.shared.playback.SleepTimerController
 import com.metrolist.shared.playback.audioQualityOf
+import com.metrolist.shared.playback.automix.AutomixConfig
+import com.metrolist.shared.playback.automix.AutomixUiState
 import com.metrolist.shared.playback.automix.LookaheadQueueSnapshot
 import com.metrolist.shared.playback.automix.LookaheadRepeatMode
 import com.metrolist.shared.playback.automix.LookaheadTrack
@@ -108,7 +110,19 @@ internal class AndroidQueueTransitions(
             pcmProvider = AndroidAutomixPcmProvider(),
             automixEnabled = { Settings.shared.automixEnabled },
             isRemoteLocked = { AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked },
+            configProvider = {
+                AutomixConfig(
+                    enabled = Settings.shared.automixEnabled,
+                    transitionDurationMs = (Settings.shared.automixDurationSeconds * 1_000f).toLong(),
+                    mixStyle = Settings.shared.automixMixStyle,
+                    bpmMatchingEnabled = Settings.shared.automixBpmMatchingEnabled,
+                    djEqEnabled = Settings.shared.automixDjEqEnabled,
+                    bassSwapEnabled = Settings.shared.automixBassSwapEnabled,
+                    crossfadeFallbackEnabled = Settings.shared.automixCrossfadeFallbackEnabled,
+                )
+            },
         )
+    val automixState: StateFlow<AutomixUiState> get() = automixCoordinator.uiState
     private val queuePreCacheScheduler = QueuePreCacheScheduler(scope)
     private val deferredSabrCacheSongs = linkedMapOf<String, SongItem>()
     private val pendingAutomaticCacheSongs = linkedMapOf<String, SongItem>()
@@ -128,35 +142,58 @@ internal class AndroidQueueTransitions(
                 queue.repeatMode,
                 snapshotFlow {
                     Triple(
-                        Settings.shared.automixEnabled,
+                        AutomixConfig(
+                            enabled = Settings.shared.automixEnabled,
+                            transitionDurationMs = (Settings.shared.automixDurationSeconds * 1_000f).toLong(),
+                            mixStyle = Settings.shared.automixMixStyle,
+                            bpmMatchingEnabled = Settings.shared.automixBpmMatchingEnabled,
+                            djEqEnabled = Settings.shared.automixDjEqEnabled,
+                            bassSwapEnabled = Settings.shared.automixBassSwapEnabled,
+                            crossfadeFallbackEnabled = Settings.shared.automixCrossfadeFallbackEnabled,
+                        ),
                         Settings.shared.shuffleEnabled,
                         sleepTimer.isStopAfterCurrentSong,
                     )
                 },
             ) { songs, currentIndex, repeatMode, flags ->
-                val (_, shuffleEnabled, stopAfterCurrent) = flags
+                val (config, shuffleEnabled, stopAfterCurrent) = flags
                 val lookaheadRepeat =
                     when (repeatMode) {
                         Player.REPEAT_MODE_ONE -> LookaheadRepeatMode.ONE
                         Player.REPEAT_MODE_ALL -> LookaheadRepeatMode.ALL
                         else -> LookaheadRepeatMode.OFF
                     }
-                LookaheadQueueSnapshot(
-                    entries =
-                        songs.mapIndexed { idx, song ->
-                            LookaheadTrack(
-                                entryKey = idx.toLong(),
-                                songId = song.id,
-                                durationMs = ((song.duration ?: 0) * 1000L).coerceAtLeast(0L),
-                            )
-                        },
-                    currentIndex = currentIndex,
-                    repeatMode = lookaheadRepeat,
-                    shuffleEnabled = shuffleEnabled,
-                    stopAfterCurrentSong = stopAfterCurrent,
+                val nextSong =
+                    nextQueuedIndex(
+                        songs.size,
+                        currentIndex,
+                        repeatMode,
+                        queue.playlistPage?.hasMore == true,
+                    )?.let(songs::getOrNull)
+                Triple(
+                    config,
+                    nextSong,
+                    LookaheadQueueSnapshot(
+                        entries =
+                            songs.mapIndexed { idx, song ->
+                                LookaheadTrack(
+                                    entryKey = idx.toLong(),
+                                    songId = song.id,
+                                    durationMs = ((song.duration ?: 0) * 1000L).coerceAtLeast(0L),
+                                )
+                            },
+                        currentIndex = currentIndex,
+                        repeatMode = lookaheadRepeat,
+                        shuffleEnabled = shuffleEnabled,
+                        stopAfterCurrentSong = stopAfterCurrent,
+                    ),
                 )
             }.distinctUntilChanged()
-                .collectLatest { snapshot ->
+                .collectLatest { (_, nextSong, snapshot) ->
+                    automixCoordinator.updateIncomingMetadata(
+                        title = nextSong?.title,
+                        artist = nextSong?.artists?.joinToString(", ") { it.name }?.ifBlank { null },
+                    )
                     automixCoordinator.onQueueChanged(snapshot)
                 }
         }
@@ -620,7 +657,7 @@ internal class AndroidQueueTransitions(
             return
         }
         if (!automixCoordinator.tryBeginTransition(expectedInstanceId, nextSong.id)) return
-        val activePlan = automixCoordinator.activePlanFor(player.currentSong.value?.id, nextSong.id)
+        val activePlan = automixCoordinator.cachedPlanFor(player.currentSong.value?.id, nextSong.id)
         player.setAutomixTransitionPlan(activePlan)
         if (activePlan != null && activePlan.incomingCueMs > 0L) {
             player.seekNextPlayback(activePlan.incomingCueMs)
@@ -753,6 +790,12 @@ internal class AndroidQueueTransitions(
                             )
                         }
                     }
+                    automixCoordinator.updateMixingProgress(
+                        progress = progress,
+                        title = nextSong.title,
+                        artist = nextSong.artists.joinToString(", ") { it.name }.ifBlank { null },
+                        transitionType = activePlan?.type,
+                    )
                     player.setCrossfadeProgress(progress, endPositionMs - startPositionMs)
                     crossfadeController.update(
                         progress = progress,

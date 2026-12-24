@@ -2428,7 +2428,13 @@ class ExoPlaybackPlayer(
         val incoming = if (tail != null) exo else nextPlayer ?: return
         val eqState =
             if (Settings.shared.automixEnabled && !isCasting()) {
-                AutomixDjEqCurves.stateAt(activeAutomixPlan, progress)
+                AutomixDjEqCurves.stateAt(
+                    plan = activeAutomixPlan,
+                    progress = progress,
+                    mixStyle = Settings.shared.automixMixStyle,
+                    djEqEnabled = Settings.shared.automixDjEqEnabled,
+                    bassSwapEnabled = Settings.shared.automixBassSwapEnabled,
+                )
             } else {
                 AutomixDjEqCurves.stateAt(null, progress)
             }

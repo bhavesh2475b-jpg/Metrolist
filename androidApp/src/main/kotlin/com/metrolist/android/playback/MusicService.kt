@@ -1,6 +1,7 @@
 package com.metrolist.android.playback
 
 import android.annotation.SuppressLint
+import com.metrolist.shared.playback.automix.AutomixUiState
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
@@ -520,6 +521,7 @@ class MusicService :
     private lateinit var queueCoordinator: AndroidQueueCoordinator
     private lateinit var transitions: AndroidQueueTransitions
     internal val crossfadeState: StateFlow<AndroidCrossfadeState?> get() = transitions.crossfadeState
+    internal val automixState: StateFlow<AutomixUiState> get() = transitions.automixState
     private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val repeatMode: StateFlow<Int> = _repeatMode.asStateFlow()
     private val _shuffleModeEnabled = MutableStateFlow(false)

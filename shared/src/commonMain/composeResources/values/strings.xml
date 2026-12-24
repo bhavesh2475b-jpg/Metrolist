@@ -6089,4 +6089,30 @@
     <string name="remote_api_revoke">Revoke</string>
     <!-- Translators: %1$s is the name of a client. -->
     <string name="remote_api_revoke_message">%1$s is disconnected and can no longer connect. This cannot be undone.</string>
+    <!-- Translators: Group heading and master toggle for DJ Automix settings. -->
+    <string name="automix">Automix</string>
+    <string name="automix_desc">Analyze upcoming tracks and blend transitions automatically with tempo sync and DJ EQ</string>
+    <string name="automix_duration">Automix transition duration</string>
+    <string name="automix_duration_desc">Target length for automatic transitions, snapped to musical bars when beat grids are ready</string>
+    <string name="automix_style">Mixing style</string>
+    <string name="automix_style_desc">Controls blend length and DJ EQ curve shape</string>
+    <string name="automix_style_balanced">Balanced</string>
+    <string name="automix_style_beatmatch">Beatmatch</string>
+    <string name="automix_style_smooth">Smooth</string>
+    <string name="automix_bpm_matching">BPM matching</string>
+    <string name="automix_bpm_matching_desc">Match incoming track tempo within ±8% during beatmatched transitions</string>
+    <string name="automix_dj_eq">Automatic DJ EQ</string>
+    <string name="automix_dj_eq_desc">Shape low, mid, and high frequencies across both tracks during a mix</string>
+    <string name="automix_bass_swap">Bass swap</string>
+    <string name="automix_bass_swap_desc">Cut incoming low frequencies until mid-transition to prevent muddy bass overlap</string>
+    <string name="automix_crossfade_fallback">Crossfade fallback</string>
+    <string name="automix_crossfade_fallback_desc">Use standard crossfade when beat analysis is unavailable or low confidence</string>
+    <string name="automix_status_on">Automix on</string>
+    <string name="automix_status_preparing">Automix preparing</string>
+    <string name="automix_status_ready">Automix ready</string>
+    <string name="automix_status_mixing">Automix mixing</string>
+    <string name="automix_status_fallback">Automix fallback</string>
+    <string name="automix_status_bypassed">Automix bypassed</string>
+    <!-- Translators: %1$s is the Automix status label and %2$s is the incoming song title. -->
+    <string name="automix_status_with_track">%1$s · Next: %2$s</string>
 </resources>

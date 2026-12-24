@@ -1,6 +1,7 @@
 package com.metrolist.android.ui.player
 
 import android.Manifest
+import com.metrolist.shared.playback.automix.AutomixUiState
 import android.app.Activity
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
@@ -153,6 +154,12 @@ class AndroidPlayerPlatform(
                 },
             )
         }
+    }
+
+    @Composable
+    override fun automixStatus(): AutomixUiState {
+        val state = playerConnection.automixState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+        return state.value
     }
 
     @Composable

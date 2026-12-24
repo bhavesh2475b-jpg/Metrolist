@@ -14,6 +14,8 @@ class AutomixTransitionPlanner(
     private val minBpmConfidence: AnalysisConfidence = AnalysisConfidence.MEDIUM,
     private val minKeyConfidence: AnalysisConfidence = AnalysisConfidence.MEDIUM,
     private val minPhraseConfidence: AnalysisConfidence = AnalysisConfidence.MEDIUM,
+    private val mixStyle: AutomixMixStyle = AutomixMixStyle.BALANCED,
+    private val bpmMatchingEnabled: Boolean = true,
 ) {
     init {
         require(defaultCrossfadeDurationMs > 0L) { "defaultCrossfadeDurationMs must be positive" }
@@ -113,40 +115,47 @@ class AutomixTransitionPlanner(
         val fallbackReason: String?
         val targetDurationMs: Long
 
+        val styleDurationMs =
+            when (mixStyle) {
+                AutomixMixStyle.BALANCED -> defaultCrossfadeDurationMs
+                AutomixMixStyle.BEATMATCH -> (defaultCrossfadeDurationMs * 5L) / 4L
+                AutomixMixStyle.SMOOTH -> (defaultCrossfadeDurationMs * 3L) / 2L
+            }.coerceAtMost(shortestDuration)
+
         when {
             tempo.isEligible && !harmonicClash -> {
                 type = TransitionType.BEATMATCH_EQ_SWAP
                 eqBassSwapProgress = DEFAULT_EQ_BASS_SWAP_PROGRESS
                 fallbackReason = null
-                targetDurationMs = barAlignedDurationMs(outgoingGrid, defaultCrossfadeDurationMs, maxBars = 8)
+                targetDurationMs = barAlignedDurationMs(outgoingGrid, styleDurationMs, maxBars = 8)
             }
 
             tempo.isEligible && harmonicClash -> {
                 type = TransitionType.ENERGY_CROSSFADE
                 eqBassSwapProgress = null
                 fallbackReason = "harmonic_key_clash"
-                targetDurationMs = barAlignedDurationMs(outgoingGrid, defaultCrossfadeDurationMs / 2, maxBars = 4)
+                targetDurationMs = barAlignedDurationMs(outgoingGrid, styleDurationMs / 2, maxBars = 4)
             }
 
             !harmonicClash && phraseAligned -> {
                 type = TransitionType.HARMONIC_PHRASE_BLEND
                 eqBassSwapProgress = null
                 fallbackReason = "tempo_delta_exceeds_limit"
-                targetDurationMs = defaultCrossfadeDurationMs.coerceAtMost(shortestDuration)
+                targetDurationMs = styleDurationMs
             }
 
             energyDelta != null -> {
                 type = TransitionType.ENERGY_CROSSFADE
                 eqBassSwapProgress = null
                 fallbackReason = if (harmonicClash) "tempo_and_key_incompatible" else "tempo_delta_exceeds_limit"
-                targetDurationMs = (defaultCrossfadeDurationMs * 3 / 4).coerceAtMost(shortestDuration)
+                targetDurationMs = (styleDurationMs * 3 / 4).coerceAtMost(shortestDuration)
             }
 
             else -> {
                 type = TransitionType.STANDARD_CROSSFADE
                 eqBassSwapProgress = null
                 fallbackReason = "tempo_delta_exceeds_limit"
-                targetDurationMs = defaultCrossfadeDurationMs.coerceAtMost(shortestDuration)
+                targetDurationMs = styleDurationMs
             }
         }
 
@@ -171,6 +180,7 @@ class AutomixTransitionPlanner(
                 TransitionType.STANDARD_CROSSFADE, TransitionType.CUT -> AnalysisConfidence.NONE
             }
 
+        val applyTempoMatch = bpmMatchingEnabled && tempo.isEligible
         return TransitionPlan(
             outgoingSongId = outgoing.songId,
             incomingSongId = incoming.songId,
@@ -179,8 +189,8 @@ class AutomixTransitionPlanner(
             outgoingCueMs = outgoingCueMs,
             incomingCueMs = incomingCueMs,
             transitionDurationMs = actualDurationMs,
-            tempoMatchMode = if (tempo.isEligible) tempo.mode else TempoMatchMode.NONE,
-            incomingTempoRatio = if (tempo.isEligible) tempo.ratio else null,
+            tempoMatchMode = if (applyTempoMatch) tempo.mode else TempoMatchMode.NONE,
+            incomingTempoRatio = if (applyTempoMatch) tempo.ratio else null,
             effectiveOutgoingBpm = tempo.effectiveOutgoingBpm,
             effectiveIncomingBpm = tempo.effectiveIncomingBpm,
             camelotScore = camelotScore,

@@ -8,6 +8,7 @@
 package com.metrolist.shared.ui.player
 
 import androidx.compose.animation.AnimatedContent
+import com.metrolist.shared.playback.automix.AutomixUiState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -1602,6 +1603,7 @@ fun PlayerScreen(
             val artworkCrossfade = if (contentActive) platform.artworkCrossfade(currentSong?.id) else PlayerArtworkCrossfade()
             val crossfadeNextArtworkUrl = artworkCrossfade.nextArtworkUrl
             val artworkCrossfadeProgress = artworkCrossfade.progressProvider
+            val automixStatus = if (contentActive) platform.automixStatus() else AutomixUiState()
 
             val canvasVisible = artworkAllowedOnNetwork && contentActive && !showVideoSurface && !uiState.isLyricsVisible
             DisposableEffect(viewModel, canvasVisible) {
@@ -3279,6 +3281,19 @@ fun PlayerScreen(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null,
                                                 onClick = { queueSheetState.collapseSoft() },
+                                            ),
+                                )
+                            }
+                            if (!queueSheetState.isExpanded && !isFullscreen) {
+                                AutomixStatusIndicator(
+                                    state = automixStatus,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(
+                                                start = 24.dp,
+                                                end = 24.dp,
+                                                bottom = navigationBarBottomPadding + 72.dp,
                                             ),
                                 )
                             }

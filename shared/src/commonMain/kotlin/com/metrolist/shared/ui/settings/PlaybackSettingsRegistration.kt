@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.playback.automix.AutomixMixStyle
 import com.metrolist.shared.settings.KeepScreenOnMode
 import com.metrolist.shared.settings.LoudnessLevel
 import com.metrolist.shared.settings.ResumeOnOpenMode
@@ -296,6 +297,108 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
             ) {
                 settings.crossfadeGapless = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
+        }
+        if (host.platform == SettingsPlatform.ANDROID) {
+            val automixStyleChoices =
+                AutomixMixStyle.entries.map { style ->
+                    SettingsChoice(
+                        style.name,
+                        stringResource(
+                            when (style) {
+                                AutomixMixStyle.BALANCED -> Res.string.automix_style_balanced
+                                AutomixMixStyle.BEATMATCH -> Res.string.automix_style_beatmatch
+                                AutomixMixStyle.SMOOTH -> Res.string.automix_style_smooth
+                            },
+                        ),
+                    )
+                }
+            group("automix", stringResource(Res.string.automix)) {
+                switch(
+                    id = "automixEnabled",
+                    title = stringResource(Res.string.automix),
+                    description = stringResource(Res.string.automix_desc),
+                    checked = settings.automixEnabled,
+                ) {
+                    settings.automixEnabled = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                inlineSlider(
+                    id = "automixDurationSeconds",
+                    title = stringResource(Res.string.automix_duration),
+                    description = stringResource(Res.string.automix_duration_desc),
+                    valueLabel =
+                        pluralStringResource(
+                            Res.plurals.seconds,
+                            settings.automixDurationSeconds.roundToInt(),
+                            settings.automixDurationSeconds.roundToInt(),
+                        ),
+                    value = settings.automixDurationSeconds.coerceIn(2f, 15f),
+                    defaultValue = settings.defaultValue(settings::automixDurationSeconds),
+                    range = 2f..15f,
+                    steps = 12,
+                    enabled = settings.automixEnabled,
+                ) {
+                    settings.automixDurationSeconds = it.roundToInt().toFloat()
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                choice(
+                    id = "automixMixStyle",
+                    title = stringResource(Res.string.automix_style),
+                    valueLabel = automixStyleChoices.first { it.id == settings.automixMixStyle.name }.label,
+                    choices = automixStyleChoices,
+                    selectedChoiceId = settings.automixMixStyle.name,
+                    description = stringResource(Res.string.automix_style_desc),
+                    enabled = settings.automixEnabled,
+                ) {
+                    settings.automixMixStyle = AutomixMixStyle.valueOf(it)
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                switch(
+                    id = "automixBpmMatchingEnabled",
+                    title = stringResource(Res.string.automix_bpm_matching),
+                    description = stringResource(Res.string.automix_bpm_matching_desc),
+                    checked = settings.automixBpmMatchingEnabled,
+                    enabled = settings.automixEnabled,
+                ) {
+                    settings.automixBpmMatchingEnabled = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                switch(
+                    id = "automixDjEqEnabled",
+                    title = stringResource(Res.string.automix_dj_eq),
+                    description = stringResource(Res.string.automix_dj_eq_desc),
+                    checked = settings.automixDjEqEnabled,
+                    enabled = settings.automixEnabled,
+                ) {
+                    settings.automixDjEqEnabled = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                switch(
+                    id = "automixBassSwapEnabled",
+                    title = stringResource(Res.string.automix_bass_swap),
+                    description =
+                        if (settings.automixEnabled && !settings.automixDjEqEnabled) {
+                            stringResource(Res.string.settings_requires_enabled, stringResource(Res.string.automix_dj_eq))
+                        } else {
+                            stringResource(Res.string.automix_bass_swap_desc)
+                        },
+                    checked = settings.automixBassSwapEnabled,
+                    enabled = settings.automixEnabled && settings.automixDjEqEnabled,
+                ) {
+                    settings.automixBassSwapEnabled = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                switch(
+                    id = "automixCrossfadeFallbackEnabled",
+                    title = stringResource(Res.string.automix_crossfade_fallback),
+                    description = stringResource(Res.string.automix_crossfade_fallback_desc),
+                    checked = settings.automixCrossfadeFallbackEnabled,
+                    enabled = settings.automixEnabled,
+                ) {
+                    settings.automixCrossfadeFallbackEnabled = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
             }
         }
         group("queue", stringResource(Res.string.queue)) {
