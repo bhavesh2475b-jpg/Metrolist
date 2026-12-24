@@ -272,7 +272,12 @@ class AndroidAutomixCoordinatorIntegrationTest {
                 ),
             )
             advanceUntilIdle()
-            assertEquals(AutomixStatus.READY, coordinator.uiState.value.status)
+            testScheduler.runCurrent()
+            assertEquals(
+                "Expected READY after analysis completed (candidate=${coordinator.transitionCandidate.value})",
+                AutomixStatus.READY,
+                coordinator.uiState.value.status,
+            )
 
             val matchedPlan = assertNotNullAndReturn(coordinator.activePlanFor("a", "b"))
             assertNotNull(matchedPlan.incomingTempoRatio)

@@ -19,6 +19,7 @@ import com.metrolist.shared.playback.automix.TransitionPlan
 import com.metrolist.shared.playback.automix.TransitionType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,7 +84,7 @@ internal class AndroidAutomixCoordinator(
         lookahead.startObserving()
         candidateObserverJob?.cancel()
         candidateObserverJob =
-            scope.launch {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 lookahead.transitionCandidate.collect {
                     refreshUiState()
                 }
