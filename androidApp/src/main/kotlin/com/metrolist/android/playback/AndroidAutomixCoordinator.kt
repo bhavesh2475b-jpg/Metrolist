@@ -150,7 +150,7 @@ internal class AndroidAutomixCoordinator(
                 mixStyle = config.mixStyle,
                 bpmMatchingEnabled = config.bpmMatchingEnabled,
             )
-        return dynamicPlanner.plan(outAnalysis, inAnalysis)
+        return dynamicPlanner.plan(outAnalysis.toTrackAnalysis(), inAnalysis.toTrackAnalysis())
     }
 
     /**
