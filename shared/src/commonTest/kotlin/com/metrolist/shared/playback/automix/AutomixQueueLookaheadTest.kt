@@ -66,7 +66,14 @@ class AutomixQueueLookaheadTest {
             val candidate = assertNotNull(lookahead.transitionCandidate.value)
             assertEquals("a", candidate.outgoingSongId)
             assertEquals("b", candidate.incomingSongId)
-            assertTrue(candidate.isVerifiedPlan)
+            val aEntry = manager.cache.get("a")
+            val bEntry = manager.cache.get("b")
+            assertTrue(
+                candidate.isVerifiedPlan,
+                "Expected verified plan, got candidate=$candidate, state=${manager.state.value}, " +
+                    "a=${aEntry?.status}/${aEntry?.coverage}/${aEntry?.bpm}/${aEntry?.bpmConfidence}, " +
+                    "b=${bEntry?.status}/${bEntry?.coverage}/${bEntry?.bpm}/${bEntry?.bpmConfidence}",
+            )
             assertEquals(TransitionType.BEATMATCH_EQ_SWAP, candidate.plan.type)
             lookahead.stopObserving()
         }
