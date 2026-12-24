@@ -20,9 +20,11 @@ import com.metrolist.shared.playback.automix.TransitionType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * End-to-end coordinator connecting Metrolist's Phase 1–3C Automix components
@@ -35,7 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * - Always falls back safely to standard crossfade when enabled and analysis is unavailable.
  */
 internal class AndroidAutomixCoordinator(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     pcmProvider: AutomixPcmProvider,
     private val automixEnabled: () -> Boolean,
     private val isCasting: () -> Boolean = { false },
@@ -75,12 +77,23 @@ internal class AndroidAutomixCoordinator(
     @Volatile var lastMeasuredDriftMs: Long? = null
         private set
 
+    private var candidateObserverJob: Job? = null
+
     fun start() {
         lookahead.startObserving()
+        candidateObserverJob?.cancel()
+        candidateObserverJob =
+            scope.launch {
+                lookahead.transitionCandidate.collect {
+                    refreshUiState()
+                }
+            }
         refreshUiState()
     }
 
     fun stop() {
+        candidateObserverJob?.cancel()
+        candidateObserverJob = null
         lookahead.stopObserving()
         activeTransitionKey = null
         isMixing = false
