@@ -2,6 +2,7 @@ package com.metrolist.shared.playback.automix
 
 import com.metrolist.shared.playback.MusicQueueState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -142,7 +143,7 @@ class AutomixQueueLookahead(
     fun startObserving() {
         if (completionObserverJob != null) return
         completionObserverJob =
-            scope.launch {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 analysisManager.completions.collect { completed ->
                     val current = currentSnapshot.currentTrack
                     val next = currentSnapshot.nextTrack
