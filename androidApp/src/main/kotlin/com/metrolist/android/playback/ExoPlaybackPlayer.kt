@@ -80,6 +80,9 @@ import com.metrolist.shared.playback.SeekableMediaSource
 import com.metrolist.shared.playback.TokenlessStreamRenewal
 import com.metrolist.shared.playback.YouTubePlaybackReporter
 import com.metrolist.shared.playback.asManuallyAddedQueueItem
+import com.metrolist.shared.playback.automix.AutomixDjEqCurves
+import com.metrolist.shared.playback.automix.DjEqGains
+import com.metrolist.shared.playback.automix.TransitionPlan
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
 import com.metrolist.shared.playback.ffmpeg.HttpRangeInputStream
 import com.metrolist.shared.playback.ffmpeg.SabrInputStream
@@ -416,6 +419,8 @@ class ExoPlaybackPlayer(
             .build()
     private val silenceSupport = mutableMapOf<ExoPlayer, SilenceSkippingSupport>()
     private val normalizationProcessors = WeakHashMap<ExoPlayer, NormalizationAudioProcessor>()
+    private val automixEqProcessors = WeakHashMap<ExoPlayer, AutomixEqAudioProcessor>()
+    @Volatile private var activeAutomixPlan: TransitionPlan? = null
     private val audioTrackConfigurations = WeakHashMap<ExoPlayer, AudioTrackConfig>()
     private val playerInstanceIds = WeakHashMap<Player, Long>()
     private val pendingVolumeLogs = mutableMapOf<Player, Job>()
@@ -449,12 +454,14 @@ class ExoPlaybackPlayer(
         audioSessionId: Int = sharedAudioSessionId,
     ): ExoPlayer {
         val normalization = NormalizationAudioProcessor { it.normalizationGain().coerceAtLeast(1f) }
+        val automixEq = AutomixEqAudioProcessor()
         lateinit var createdPlayer: ExoPlayer
         var routeObserved = false
         val silence =
             SilenceSkippingSupport(
                 context,
                 normalization,
+                automixEq,
                 onAudioOutputEvent = { event, details ->
                     scope.launch {
                         recordPlaybackState(
@@ -501,6 +508,7 @@ class ExoPlaybackPlayer(
                         Player.REPEAT_MODE_OFF
                     }
                 normalizationProcessors[this] = normalization
+                automixEqProcessors[this] = automixEq
                 silenceSupport[this] = silence
                 silence.attach(this)
                 val player = this
@@ -2341,6 +2349,7 @@ class ExoPlaybackPlayer(
                     meterActive = AudioSpectrumMeter.hasConsumers.value,
                     audioResourceAvailable = resource != null,
                     outputFailed = offloadFailed,
+                    automixEnabled = Settings.shared.automixEnabled,
                 ).canOffload
         val requireGapless =
             nextPlaylistIndex != C.INDEX_UNSET &&
@@ -2367,6 +2376,19 @@ class ExoPlaybackPlayer(
                 .build()
     }
 
+    /**
+     * Attaches or clears the active [TransitionPlan] used for per-deck DJ EQ automation.
+     * Ignored automatically while Automix is disabled or casting is active.
+     */
+    fun setAutomixTransitionPlan(plan: TransitionPlan?) {
+        activeAutomixPlan = if (Settings.shared.automixEnabled && !isCasting()) plan else null
+        if (activeAutomixPlan == null) {
+            automixEqProcessors[exo]?.targetGains = DjEqGains.IDENTITY
+            nextPlayer?.let { automixEqProcessors[it]?.targetGains = DjEqGains.IDENTITY }
+            fadingOut?.let { automixEqProcessors[it.player]?.targetGains = DjEqGains.IDENTITY }
+        }
+    }
+
     override fun setCrossfadeProgress(
         progress: Float,
         durationMs: Long,
@@ -2374,6 +2396,14 @@ class ExoPlaybackPlayer(
         val tail = fadingOut
         val outgoing = tail?.player ?: exo
         val incoming = if (tail != null) exo else nextPlayer ?: return
+        val eqState =
+            if (Settings.shared.automixEnabled && !isCasting()) {
+                AutomixDjEqCurves.stateAt(activeAutomixPlan, progress)
+            } else {
+                AutomixDjEqCurves.stateAt(null, progress)
+            }
+        automixEqProcessors[outgoing]?.targetGains = eqState.outgoing
+        automixEqProcessors[incoming]?.targetGains = eqState.incoming
         val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
         if (tail == null) {
             transitionGain = outgoingGain
@@ -2873,6 +2903,8 @@ class ExoPlaybackPlayer(
         releasePlayer(tail.player)
         tail.audioSource?.closePlaybackSource()
         silenceSupport[exo]?.playoutTracker?.fade = null
+        automixEqProcessors[exo]?.targetGains = DjEqGains.IDENTITY
+        activeAutomixPlan = null
         transitionGain = 1f
         applyPlaybackGains()
     }

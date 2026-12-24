@@ -2,7 +2,7 @@ name: Automix Phase 1 Tests
 
 on:
   push:
-    branches: [feat/automix-phase1, feat/automix-phase2]
+    branches: [feat/automix-phase1, feat/automix-phase2, feat/automix-phase3a]
   workflow_dispatch:
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Run Automix Phase 1 unit tests
+      - name: Run Automix shared unit tests
         env:
           # Avoid shared/build.gradle.kts requiring METROLIST_FFMPEG_JAR when CI=true for focused unit tests.
           CI: 'false'
@@ -52,4 +52,54 @@ jobs:
         with:
           name: automix-phase1-junit-results
           path: shared/build/test-results/desktopTest/
+          if-no-files-found: warn
+
+  android:
+    name: Android Automix Build & Tests
+    if: github.ref_name == 'feat/automix-phase3a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          check-latest: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x ./gradlew
+
+      - name: Compile Android target and run Automix Android unit tests
+        env:
+          CI: 'false'
+          JAVA_TOOL_OPTIONS: -Djava.awt.headless=true
+          GRADLE_OPTS: >-
+            -Dorg.gradle.jvmargs="-XX:MaxRAMPercentage=60.0 -XX:ReservedCodeCacheSize=512m -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+        run: |
+          ./gradlew :androidApp:compileStandardDebugKotlin \
+            :androidApp:testStandardDebugUnitTest --tests "com.metrolist.android.playback.*Automix*" \
+            --no-daemon
+
+      - name: Upload Android JUnit test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: automix-phase3a-android-junit-results
+          path: androidApp/build/test-results/testStandardDebugUnitTest/
           if-no-files-found: warn
