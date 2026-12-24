@@ -111,20 +111,34 @@ object AutomixDjEqCurves {
         val compensationDb = MAX_OVERLAP_COMPENSATION_DB * overlap
 
         return DualDeckEqState(
-            outgoing = DjEqGains(outgoingLowDb, outgoingMidDb, outgoingHighDb, compensationDb),
-            incoming = DjEqGains(incomingLowDb, incomingMidDb, incomingHighDb, compensationDb),
+            outgoing =
+                DjEqGains(
+                    cleanZero(outgoingLowDb),
+                    cleanZero(outgoingMidDb),
+                    cleanZero(outgoingHighDb),
+                    cleanZero(compensationDb),
+                ),
+            incoming =
+                DjEqGains(
+                    cleanZero(incomingLowDb),
+                    cleanZero(incomingMidDb),
+                    cleanZero(incomingHighDb),
+                    cleanZero(compensationDb),
+                ),
         )
     }
 
     private fun phraseBlend(p: Double): DualDeckEqState {
         val lowSwapT = smoothstep(0.3, 0.7, p)
         val overlap = 4.0 * p * (1.0 - p)
-        val compensationDb = (MAX_OVERLAP_COMPENSATION_DB * 0.65) * overlap
+        val compensationDb = cleanZero((MAX_OVERLAP_COMPENSATION_DB * 0.65) * overlap)
         return DualDeckEqState(
-            outgoing = DjEqGains(lowDb = -9.0 * lowSwapT, midDb = 0.0, highDb = 0.0, compensationDb = compensationDb),
-            incoming = DjEqGains(lowDb = -9.0 * (1.0 - lowSwapT), midDb = 0.0, highDb = 0.0, compensationDb = compensationDb),
+            outgoing = DjEqGains(lowDb = cleanZero(-9.0 * lowSwapT), midDb = 0.0, highDb = 0.0, compensationDb = compensationDb),
+            incoming = DjEqGains(lowDb = cleanZero(-9.0 * (1.0 - lowSwapT)), midDb = 0.0, highDb = 0.0, compensationDb = compensationDb),
         )
     }
+
+    private fun cleanZero(value: Double): Double = if (value == 0.0) 0.0 else value
 
     internal fun smoothstep(
         edge0: Double,
