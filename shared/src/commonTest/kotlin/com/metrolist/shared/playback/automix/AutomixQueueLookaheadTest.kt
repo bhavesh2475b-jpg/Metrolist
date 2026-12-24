@@ -30,16 +30,18 @@ class AutomixQueueLookaheadTest {
                             when (request.trackId) {
                                 "a" -> pcm120
                                 "b" -> pcm124
-                                else -> return@pcmProvider null
+                                else -> null
                             }
-                        AutomixPcmSource(
-                            samples = samples,
-                            sampleRateHz = 22_050,
-                            channelCount = 1,
-                            totalTrackDurationMs = 10_000L,
-                            coverage = AnalysisCoverage.FULL_TRACK,
-                            sourceLabel = "synthetic",
-                        )
+                        samples?.let {
+                            AutomixPcmSource(
+                                samples = it,
+                                sampleRateHz = 22_050,
+                                channelCount = 1,
+                                totalTrackDurationMs = 10_000L,
+                                coverage = AnalysisCoverage.FULL_TRACK,
+                                sourceLabel = "synthetic",
+                            )
+                        }
                     },
                     dispatcher = dispatcher,
                 )
