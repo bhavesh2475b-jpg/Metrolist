@@ -243,14 +243,12 @@ class AndroidAutomixCoordinatorIntegrationTest {
                     scope = backgroundScope,
                     pcmProvider =
                         AndroidAutomixPcmProvider(
-                            cachedPcmLookup = { track ->
-                                val pcm = if (track.songId == "a") pcm120 else pcm124
-                                AutomixPcmSource(
-                                    samples = pcm,
-                                    sampleRateHz = 22_050,
-                                    channelCount = 1,
-                                    coverage = AnalysisCoverage.COMPLETE,
-                                )
+                            cachedFullPcm = { id ->
+                                when (id) {
+                                    "a" -> AutomixPcmSource(pcm120, 22_050, 1, 12_000L, AnalysisCoverage.FULL_TRACK, sourceLabel = "cache")
+                                    "b" -> AutomixPcmSource(pcm124, 22_050, 1, 12_000L, AnalysisCoverage.FULL_TRACK, sourceLabel = "cache")
+                                    else -> null
+                                }
                             },
                         ),
                     automixEnabled = { config.enabled },
