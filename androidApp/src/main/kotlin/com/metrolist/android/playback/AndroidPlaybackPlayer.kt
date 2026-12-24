@@ -11,6 +11,7 @@ import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.playback.QueuePlaybackRequest
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.playback.SeekableMediaSource
+import com.metrolist.shared.playback.automix.TransitionPlan
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -120,6 +121,14 @@ interface AndroidPlaybackPlayer {
         progress: Float,
         durationMs: Long,
     )
+
+    fun setAutomixTransitionPlan(plan: TransitionPlan?) {}
+
+    fun setNextPlaybackSpeed(speed: Float) {}
+
+    fun seekNextPlayback(positionMs: Long) {}
+
+    fun resetAutomixState() {}
 
     fun startNextPlayback(): Boolean
 

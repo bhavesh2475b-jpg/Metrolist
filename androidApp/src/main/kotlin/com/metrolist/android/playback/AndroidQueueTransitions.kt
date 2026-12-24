@@ -17,6 +17,9 @@ import com.metrolist.shared.playback.PlaybackCrossfadeController
 import com.metrolist.shared.playback.PlaybackCrossfadeSkip
 import com.metrolist.shared.playback.SleepTimerController
 import com.metrolist.shared.playback.audioQualityOf
+import com.metrolist.shared.playback.automix.LookaheadQueueSnapshot
+import com.metrolist.shared.playback.automix.LookaheadRepeatMode
+import com.metrolist.shared.playback.automix.LookaheadTrack
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.playbackCrossfadeGains
@@ -99,6 +102,13 @@ internal class AndroidQueueTransitions(
     private var crossfadeFramesActive = false
     private var crossfadeSkip: PlaybackCrossfadeSkip? = null
     val crossfadeState: StateFlow<AndroidCrossfadeState?> = crossfadeController.state
+    internal val automixCoordinator =
+        AndroidAutomixCoordinator(
+            scope = scope,
+            pcmProvider = AndroidAutomixPcmProvider(),
+            automixEnabled = { Settings.shared.automixEnabled },
+            isRemoteLocked = { AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked },
+        )
     private val queuePreCacheScheduler = QueuePreCacheScheduler(scope)
     private val deferredSabrCacheSongs = linkedMapOf<String, SongItem>()
     private val pendingAutomaticCacheSongs = linkedMapOf<String, SongItem>()
@@ -107,8 +117,49 @@ internal class AndroidQueueTransitions(
     private var preCacheJob: Job? = null
 
     fun observe(sleepTimer: SleepTimerController) {
+        automixCoordinator.start()
         player.consumePreloadedNext = { consumePreloadedNext(player.currentPlaybackInstanceId) }
         player.skipDuringCrossfade = ::finishCrossfadeForSkip
+
+        scope.launch {
+            combine(
+                player.songQueue,
+                player.currentMediaItemIndex,
+                queue.repeatMode,
+                snapshotFlow {
+                    Triple(
+                        Settings.shared.automixEnabled,
+                        Settings.shared.shuffleEnabled,
+                        sleepTimer.isStopAfterCurrentSong,
+                    )
+                },
+            ) { songs, currentIndex, repeatMode, flags ->
+                val (_, shuffleEnabled, stopAfterCurrent) = flags
+                val lookaheadRepeat =
+                    when (repeatMode) {
+                        Player.REPEAT_MODE_ONE -> LookaheadRepeatMode.ONE
+                        Player.REPEAT_MODE_ALL -> LookaheadRepeatMode.ALL
+                        else -> LookaheadRepeatMode.OFF
+                    }
+                LookaheadQueueSnapshot(
+                    entries =
+                        songs.mapIndexed { idx, song ->
+                            LookaheadTrack(
+                                entryKey = idx.toLong(),
+                                songId = song.id,
+                                durationMs = ((song.duration ?: 0) * 1000L).coerceAtLeast(0L),
+                            )
+                        },
+                    currentIndex = currentIndex,
+                    repeatMode = lookaheadRepeat,
+                    shuffleEnabled = shuffleEnabled,
+                    stopAfterCurrentSong = stopAfterCurrent,
+                )
+            }.distinctUntilChanged()
+                .collectLatest { snapshot ->
+                    automixCoordinator.onQueueChanged(snapshot)
+                }
+        }
 
         scope.launch {
             nextTrackPreloadTriggers(
@@ -169,20 +220,42 @@ internal class AndroidQueueTransitions(
                         outgoingDurationMs = duration,
                         incomingDurationMs = next.duration?.times(1_000L) ?: duration,
                     )
-                if (
-                    shouldStartAndroidCrossfade(
-                        playbackPositionMs = position,
-                        durationMs = duration,
-                        crossfadeDurationMs = crossfadeDurationMs,
-                        isPlaying = isPlaying,
-                        crossfadeEnabled = Settings.shared.crossfadeEnabled,
-                        // A new fade waits for the previous outgoing tail so it is not cut off.
-                        isCrossfading = isCrossfading || player.fadingOutSongId.value != null,
-                        repeatMode = queue.repeatMode.value,
-                        isGapless = isGapless,
-                        stopAfterCurrentSong = sleepTimer.isStopAfterCurrentSong,
-                    )
-                ) {
+                val lookaheadRepeat =
+                    when (queue.repeatMode.value) {
+                        Player.REPEAT_MODE_ONE -> LookaheadRepeatMode.ONE
+                        Player.REPEAT_MODE_ALL -> LookaheadRepeatMode.ALL
+                        else -> LookaheadRepeatMode.OFF
+                    }
+                val shouldStart =
+                    if (Settings.shared.automixEnabled) {
+                        automixCoordinator.shouldStartTransition(
+                            outgoingSongId = current?.id,
+                            incomingSongId = next.id,
+                            outgoingPositionMs = position,
+                            outgoingDurationMs = duration,
+                            isPlaying = isPlaying,
+                            isCrossfading = isCrossfading || player.fadingOutSongId.value != null,
+                            isGapless = isGapless,
+                            repeatMode = lookaheadRepeat,
+                            stopAfterCurrentSong = sleepTimer.isStopAfterCurrentSong,
+                            fallbackCrossfadeEnabled = Settings.shared.crossfadeEnabled,
+                            fallbackCrossfadeDurationMs = crossfadeDurationMs,
+                        )
+                    } else {
+                        shouldStartAndroidCrossfade(
+                            playbackPositionMs = position,
+                            durationMs = duration,
+                            crossfadeDurationMs = crossfadeDurationMs,
+                            isPlaying = isPlaying,
+                            crossfadeEnabled = Settings.shared.crossfadeEnabled,
+                            // A new fade waits for the previous outgoing tail so it is not cut off.
+                            isCrossfading = isCrossfading || player.fadingOutSongId.value != null,
+                            repeatMode = queue.repeatMode.value,
+                            isGapless = isGapless,
+                            stopAfterCurrentSong = sleepTimer.isStopAfterCurrentSong,
+                        )
+                    }
+                if (shouldStart) {
                     startAndroidCrossfade()
                 }
             }
@@ -546,6 +619,12 @@ internal class AndroidQueueTransitions(
             cancelNextTrackPreload()
             return
         }
+        if (!automixCoordinator.tryBeginTransition(expectedInstanceId, nextSong.id)) return
+        val activePlan = automixCoordinator.activePlanFor(player.currentSong.value?.id, nextSong.id)
+        player.setAutomixTransitionPlan(activePlan)
+        if (activePlan != null && activePlan.incomingCueMs > 0L) {
+            player.seekNextPlayback(activePlan.incomingCueMs)
+        }
         isCrossfading = true
         crossfadeFramesActive = false
         crossfadeSkip = null
@@ -556,6 +635,8 @@ internal class AndroidQueueTransitions(
                 if (!isPreloadedPlaybackModeCurrent() || !player.startNextPlayback()) {
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     crossfadeCompletionGuard.clear()
+                    player.resetAutomixState()
+                    automixCoordinator.clearTransition()
                     cancelNextTrackPreload(resetAttempt = false)
                     isCrossfading = false
                     if (advanceAfterAbort) onAdvance()
@@ -573,6 +654,8 @@ internal class AndroidQueueTransitions(
                 if (!isPreloadedPlaybackModeCurrent() || !player.isPreloadedPlaybackActive(token) || !player.isNextPlaybackRendering) {
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     crossfadeCompletionGuard.clear()
+                    player.resetAutomixState()
+                    automixCoordinator.clearTransition()
                     cancelNextTrackPreload()
                     isCrossfading = false
                     crossfadeJob = null
@@ -604,6 +687,7 @@ internal class AndroidQueueTransitions(
                     nextTrackPreloadSourceSong = null
                     nextTrackPreloadExpectedInstanceId = 0L
                     nextTrackPreloadAttempt = null
+                    automixCoordinator.clearTransition()
                     isCrossfading = false
                     crossfadeJob = null
                     return@launch
@@ -631,6 +715,8 @@ internal class AndroidQueueTransitions(
                         crossfadeFramesActive = false
                         crossfadeController.cancel()
                         crossfadeCompletionGuard.clear()
+                        player.resetAutomixState()
+                        automixCoordinator.clearTransition()
                         cancelNextTrackPreload()
                         isCrossfading = false
                         crossfadeJob = null
@@ -653,6 +739,19 @@ internal class AndroidQueueTransitions(
                                 progress,
                                 it.progress(player.nextPlaybackPositionMs, playing = true, clockSpeed = player.playbackSpeed.value),
                             )
+                    }
+                    if (activePlan != null) {
+                        val matchedSpeed = automixCoordinator.incomingPlaybackSpeed(activePlan, progress, player.playbackSpeed.value)
+                        player.setNextPlaybackSpeed(matchedSpeed)
+                        player.currentSong.value?.id?.let { outgoingId ->
+                            automixCoordinator.measurePhaseDriftMs(
+                                outgoingSongId = outgoingId,
+                                incomingSongId = nextSong.id,
+                                outgoingPositionMs = player.getRealtimePositionMs(),
+                                incomingPositionMs = player.nextPlaybackPositionMs,
+                                incomingTempoRatio = activePlan.incomingTempoRatio ?: 1f,
+                            )
+                        }
                     }
                     player.setCrossfadeProgress(progress, endPositionMs - startPositionMs)
                     crossfadeController.update(
@@ -684,6 +783,8 @@ internal class AndroidQueueTransitions(
                     cancelNextTrackPreload(resetAttempt = false)
                     if (!advanceAfterAbort && expectedInstanceId == player.currentPlaybackInstanceId) player.skipToNext()
                 }
+                player.resetAutomixState()
+                automixCoordinator.clearTransition()
                 isCrossfading = false
                 crossfadeJob = null
                 if (advanceAfterAbort) onAdvance()
@@ -706,6 +807,8 @@ internal class AndroidQueueTransitions(
         crossfadeSkip = null
         crossfadeController.cancel()
         crossfadeCompletionGuard.clear()
+        player.resetAutomixState()
+        automixCoordinator.clearTransition()
         player.cancelNext()
         isCrossfading = false
     }

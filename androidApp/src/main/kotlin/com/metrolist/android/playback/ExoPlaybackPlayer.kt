@@ -2380,13 +2380,43 @@ class ExoPlaybackPlayer(
      * Attaches or clears the active [TransitionPlan] used for per-deck DJ EQ automation.
      * Ignored automatically while Automix is disabled or casting is active.
      */
-    fun setAutomixTransitionPlan(plan: TransitionPlan?) {
+    override fun setAutomixTransitionPlan(plan: TransitionPlan?) {
         activeAutomixPlan = if (Settings.shared.automixEnabled && !isCasting()) plan else null
         if (activeAutomixPlan == null) {
             automixEqProcessors[exo]?.targetGains = DjEqGains.IDENTITY
             nextPlayer?.let { automixEqProcessors[it]?.targetGains = DjEqGains.IDENTITY }
             fadingOut?.let { automixEqProcessors[it.player]?.targetGains = DjEqGains.IDENTITY }
         }
+    }
+
+    override fun setNextPlaybackSpeed(speed: Float) {
+        if (!Settings.shared.automixEnabled || isCasting()) return
+        val candidate = nextPlayer ?: return
+        val clamped = speed.coerceIn(0.25f, 4f)
+        if (candidate.playbackParameters.speed != clamped) {
+            setPlaybackParameters(candidate, PlaybackParameters(clamped, candidate.playbackParameters.pitch))
+        }
+    }
+
+    override fun seekNextPlayback(positionMs: Long) {
+        if (!Settings.shared.automixEnabled || isCasting()) return
+        val candidate = nextPlayer ?: return
+        val target = positionMs.coerceAtLeast(0L)
+        recordSeek(candidate, target, PlaybackSeekSource("automix", mapOf("reason" to "cue_align")))
+        candidate.seekTo(target)
+    }
+
+    override fun resetAutomixState() {
+        activeAutomixPlan = null
+        automixEqProcessors[exo]?.targetGains = DjEqGains.IDENTITY
+        nextPlayer?.let { candidate ->
+            automixEqProcessors[candidate]?.targetGains = DjEqGains.IDENTITY
+            val baseSpeed = _playbackSpeed.value.coerceIn(0.25f, 4f)
+            if (candidate.playbackParameters.speed != baseSpeed) {
+                setPlaybackParameters(candidate, PlaybackParameters(baseSpeed, candidate.playbackParameters.pitch))
+            }
+        }
+        fadingOut?.let { automixEqProcessors[it.player]?.targetGains = DjEqGains.IDENTITY }
     }
 
     override fun setCrossfadeProgress(
