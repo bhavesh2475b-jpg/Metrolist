@@ -2,7 +2,7 @@ name: Automix Phase 1 Tests
 
 on:
   push:
-    branches: [feat/automix-phase1]
+    branches: [feat/automix-phase1, feat/automix-phase2]
   workflow_dispatch:
 
 permissions:
