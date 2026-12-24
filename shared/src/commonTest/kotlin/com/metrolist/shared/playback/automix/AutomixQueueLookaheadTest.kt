@@ -30,7 +30,7 @@ class AutomixQueueLookaheadTest {
                             when (request.trackId) {
                                 "a" -> pcm120
                                 "b" -> pcm124
-                                else -> return@AutomixPcmProvider null
+                                else -> return@pcmProvider null
                             }
                         AutomixPcmSource(
                             samples = samples,
