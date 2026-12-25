@@ -2083,7 +2083,7 @@ class ExoPlaybackPlayer(
                 )
             normalizationProcessors[candidate]?.resource = resource
             automixProcessors[candidate]?.let { processor ->
-                processor.durationSeconds = (resource.durationSeconds ?: playbackSong.duration ?: 0L).toDouble()
+                processor.durationSeconds = (resource.durationSeconds ?: playbackSong?.duration ?: 0L).toDouble()
                 processor.songId = queueSongId
             }
             if (startPaused && (Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled)) {
