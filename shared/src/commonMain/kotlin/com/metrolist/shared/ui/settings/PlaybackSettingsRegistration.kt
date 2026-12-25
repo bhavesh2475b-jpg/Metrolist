@@ -312,8 +312,20 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                             stringResource(Res.string.automix_mode_stem_aware),
                         ),
                         SettingsChoice(
+                            AutomixTransitionMode.CLUB_BASS_SWAP.name,
+                            stringResource(Res.string.automix_mode_club_bass_swap),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.HARMONIC_GLIDE.name,
+                            stringResource(Res.string.automix_mode_harmonic_glide),
+                        ),
+                        SettingsChoice(
                             AutomixTransitionMode.VOCAL_HANDOFF.name,
                             stringResource(Res.string.automix_mode_vocal_handoff),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.FILTER_SWEEP.name,
+                            stringResource(Res.string.automix_mode_filter_sweep),
                         ),
                         SettingsChoice(
                             AutomixTransitionMode.LOOP_MIX.name,
@@ -324,12 +336,28 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                             stringResource(Res.string.automix_mode_loop_roll),
                         ),
                         SettingsChoice(
+                            AutomixTransitionMode.HYPE_LOOP_ROLL.name,
+                            stringResource(Res.string.automix_mode_hype_loop_roll),
+                        ),
+                        SettingsChoice(
                             AutomixTransitionMode.PHRASE_CUT.name,
                             stringResource(Res.string.automix_mode_phrase_cut),
                         ),
                         SettingsChoice(
+                            AutomixTransitionMode.DROP_CUT.name,
+                            stringResource(Res.string.automix_mode_drop_cut),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.THUNDER_DROP.name,
+                            stringResource(Res.string.automix_mode_thunder_drop),
+                        ),
+                        SettingsChoice(
                             AutomixTransitionMode.ECHO_OUT.name,
                             stringResource(Res.string.automix_mode_echo_out),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.DUB_THROW.name,
+                            stringResource(Res.string.automix_mode_dub_throw),
                         ),
                         SettingsChoice(
                             AutomixTransitionMode.REVERB_WASH.name,
@@ -338,6 +366,18 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                         SettingsChoice(
                             AutomixTransitionMode.REWIND_WASH.name,
                             stringResource(Res.string.automix_mode_rewind_wash),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.VINYL_BACKSPIN.name,
+                            stringResource(Res.string.automix_mode_vinyl_backspin),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.DOPPLER_PASS.name,
+                            stringResource(Res.string.automix_mode_doppler_pass),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.DOWNLIFTER.name,
+                            stringResource(Res.string.automix_mode_downlifter),
                         ),
                         SettingsChoice(
                             AutomixTransitionMode.FADE_TO_FAR.name,
@@ -370,6 +410,18 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                         settings.automixTransitionMode = AutomixTransitionMode.valueOf(it)
                         host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
                     }
+                    val barOptions = AutomixEngine.TRANSITION_BAR_OPTIONS
+                    val currentBarIndex =
+                        barOptions.indices.minByOrNull { idx ->
+                            val diff = barOptions[idx] - settings.automixTransitionBars
+                            if (diff < 0) -diff else diff
+                        } ?: 0
+                    val defaultBars = settings.defaultValue(settings::automixTransitionBars)
+                    val defaultBarIndex =
+                        barOptions.indices.minByOrNull { idx ->
+                            val diff = barOptions[idx] - defaultBars
+                            if (diff < 0) -diff else diff
+                        } ?: 0
                     inlineSlider(
                         id = "automixTransitionBars",
                         title = stringResource(Res.string.automix_bars),
@@ -379,15 +431,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                                 settings.automixTransitionBars,
                                 settings.automixTransitionBars * AutomixEngine.PULSES_PER_BAR,
                             ),
-                        value = settings.automixTransitionBars.toFloat(),
-                        defaultValue = settings.defaultValue(settings::automixTransitionBars).toFloat(),
-                        range = AutomixEngine.MIN_TRANSITION_BARS.toFloat()..AutomixEngine.MAX_TRANSITION_BARS.toFloat(),
-                        steps = (AutomixEngine.MAX_TRANSITION_BARS - AutomixEngine.MIN_TRANSITION_BARS) / 4 - 1,
+                        value = currentBarIndex.toFloat(),
+                        defaultValue = defaultBarIndex.toFloat(),
+                        range = 0f..barOptions.lastIndex.toFloat(),
+                        steps = barOptions.size - 2,
                         enabled = settings.automixEnabled,
                     ) {
-                        settings.automixTransitionBars =
-                            ((it / 4f).roundToInt() * 4)
-                                .coerceIn(AutomixEngine.MIN_TRANSITION_BARS, AutomixEngine.MAX_TRANSITION_BARS)
+                        val pickedIndex = it.roundToInt().coerceIn(0, barOptions.lastIndex)
+                        settings.automixTransitionBars = barOptions[pickedIndex]
                         host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
                     }
                     switch(

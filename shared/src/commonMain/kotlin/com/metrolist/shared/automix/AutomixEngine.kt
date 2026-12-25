@@ -32,8 +32,9 @@ object AutomixEngine {
     const val ONSET_HOP_LENGTH = 512
     const val PULSES_PER_BAR = 4
     const val DEFAULT_TRANSITION_BARS = 8
-    const val MIN_TRANSITION_BARS = 4
+    const val MIN_TRANSITION_BARS = 1
     const val MAX_TRANSITION_BARS = 64
+    val TRANSITION_BAR_OPTIONS = listOf(1, 2, 3, 4, 6, 8, 10, 12, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64)
     const val MAX_TRANSITION_DURATION_SECONDS = 180.0
     const val MAX_TRANSITION_DURATION_MS = 180_000L
     const val TRANSITION_PULSES = DEFAULT_TRANSITION_BARS * PULSES_PER_BAR
@@ -240,26 +241,71 @@ object AutomixEngine {
         when (mode) {
             AutomixTransitionMode.AUTO,
             AutomixTransitionMode.STEM_AWARE,
+            AutomixTransitionMode.CLUB_BASS_SWAP,
+            AutomixTransitionMode.HARMONIC_GLIDE,
             AutomixTransitionMode.PHRASE_CUT,
+            AutomixTransitionMode.DROP_CUT,
             AutomixTransitionMode.VOCAL_HANDOFF,
+            AutomixTransitionMode.FILTER_SWEEP,
             AutomixTransitionMode.LOOP_MIX,
             AutomixTransitionMode.LOOP_ROLL,
+            AutomixTransitionMode.HYPE_LOOP_ROLL,
+            AutomixTransitionMode.THUNDER_DROP,
             -> true
             AutomixTransitionMode.SMOOTH_BLEND,
             AutomixTransitionMode.ECHO_OUT,
+            AutomixTransitionMode.DUB_THROW,
             AutomixTransitionMode.REVERB_WASH,
             AutomixTransitionMode.REWIND_WASH,
+            AutomixTransitionMode.VINYL_BACKSPIN,
+            AutomixTransitionMode.DOPPLER_PASS,
+            AutomixTransitionMode.DOWNLIFTER,
             AutomixTransitionMode.FADE_TO_FAR,
             -> false
         }
 
-    /** Whether a transition style records audio into the shared loop/rewind ring buffer. */
+    /** Whether a transition style records audio into the shared loop/rewind/pitch-glide ring buffer. */
     fun usesLoopBuffer(mode: AutomixTransitionMode): Boolean =
         mode == AutomixTransitionMode.LOOP_MIX ||
             mode == AutomixTransitionMode.LOOP_ROLL ||
-            mode == AutomixTransitionMode.REWIND_WASH
+            mode == AutomixTransitionMode.HYPE_LOOP_ROLL ||
+            mode == AutomixTransitionMode.REWIND_WASH ||
+            mode == AutomixTransitionMode.VINYL_BACKSPIN ||
+            mode == AutomixTransitionMode.DOPPLER_PASS ||
+            mode == AutomixTransitionMode.DOWNLIFTER
 
-    /** Pick the best-fitting transition style from real tempo spread and rhythmic confidence. */
+    private data class TrackAcousticSummary(
+        val meanFullDb: Double,
+        val bassRatioDb: Double,
+        val vocalActiveFraction: Double,
+    )
+
+    private fun summarizeTrack(profile: AutomixTrackProfile?): TrackAcousticSummary? {
+        if (profile == null || profile.capturedFrames < 40) return null
+        val n = min(profile.fullRmsDb.size, min(profile.lowBandDb.size, profile.vocalBandDb.size))
+        if (n < 40) return null
+        var sumFull = 0.0
+        var sumBassDelta = 0.0
+        var vocalActive = 0
+        for (i in 0 until n) {
+            val full = profile.fullRmsDb[i]
+            sumFull += full
+            sumBassDelta += (profile.lowBandDb[i] - full)
+            if (profile.vocalBandDb[i] >= full - 8f && full > -42f) {
+                vocalActive++
+            }
+        }
+        return TrackAcousticSummary(
+            meanFullDb = sumFull / n,
+            bassRatioDb = sumBassDelta / n,
+            vocalActiveFraction = vocalActive.toDouble() / n,
+        )
+    }
+
+    /**
+     * Pick the best-fitting transition style using tempo spread, tempo direction,
+     * rhythmic confidence, bass weight, vocal overlap, energy delta, and bar length.
+     */
     fun selectBestTransitionMode(
         requestedMode: AutomixTransitionMode,
         outgoingBpm: Double,
@@ -267,6 +313,9 @@ object AutomixEngine {
         outgoingConfidence: Double,
         incomingConfidence: Double,
         bothAnalyzed: Boolean,
+        transitionBars: Int = DEFAULT_TRANSITION_BARS,
+        outgoingProfile: AutomixTrackProfile? = null,
+        incomingProfile: AutomixTrackProfile? = null,
     ): Pair<AutomixTransitionMode, String> {
         if (requestedMode != AutomixTransitionMode.AUTO) {
             return requestedMode to "manual"
@@ -275,14 +324,81 @@ object AutomixEngine {
             return AutomixTransitionMode.SMOOTH_BLEND to "awaiting_analysis"
         }
         val spread = abs(ln(outgoingBpm / incomingBpm))
+        val tempoDelta = incomingBpm - outgoingBpm
         val minConfidence = min(outgoingConfidence, incomingConfidence)
+        val outSummary = summarizeTrack(outgoingProfile)
+        val inSummary = summarizeTrack(incomingProfile)
+        val energyDeltaDb =
+            if (outSummary != null && inSummary != null) inSummary.meanFullDb - outSummary.meanFullDb else 0.0
+        val minBassRatioDb =
+            if (outSummary != null && inSummary != null) min(outSummary.bassRatioDb, inSummary.bassRatioDb) else -9.0
+        val outVocalActive = outSummary?.vocalActiveFraction ?: 0.0
+        val inVocalActive = inSummary?.vocalActiveFraction ?: 0.0
+
         return when {
-            spread <= 0.05 && minConfidence >= 0.45 -> AutomixTransitionMode.STEM_AWARE to "matched_tempo_beat"
-            spread <= 0.08 && minConfidence >= 0.35 -> AutomixTransitionMode.LOOP_MIX to "close_tempo_loop"
-            spread <= 0.14 && minConfidence >= 0.30 -> AutomixTransitionMode.PHRASE_CUT to "moderate_tempo_phrase"
-            spread <= 0.22 && minConfidence >= 0.22 -> AutomixTransitionMode.ECHO_OUT to "wide_tempo_echo"
-            spread > 0.22 -> AutomixTransitionMode.REVERB_WASH to "wide_tempo_wash"
-            else -> AutomixTransitionMode.FADE_TO_FAR to "low_rhythm_fade_far"
+            // Short transitions (1-3 bars) favor tight cuts, throws, drops, and backspins.
+            transitionBars <= 3 && spread <= 0.08 && minConfidence >= 0.35 && energyDeltaDb >= 1.5 ->
+                AutomixTransitionMode.THUNDER_DROP to "short_energy_drop"
+            transitionBars <= 3 && spread <= 0.08 && minConfidence >= 0.35 ->
+                AutomixTransitionMode.DROP_CUT to "short_beat_drop"
+            transitionBars <= 3 && spread <= 0.16 && minConfidence >= 0.25 ->
+                AutomixTransitionMode.DUB_THROW to "short_dub_throw"
+            transitionBars <= 3 ->
+                AutomixTransitionMode.VINYL_BACKSPIN to "short_tempo_backspin"
+
+            // Wide tempo spread (>22%): free-tempo energy-aware release or spin.
+            spread > 0.22 && (tempoDelta < -12.0 || energyDeltaDb <= -2.5) ->
+                AutomixTransitionMode.DOWNLIFTER to "falling_energy_downlifter"
+            spread > 0.22 && energyDeltaDb >= 2.0 ->
+                AutomixTransitionMode.VINYL_BACKSPIN to "wide_tempo_backspin"
+            spread > 0.22 ->
+                AutomixTransitionMode.REVERB_WASH to "wide_tempo_wash"
+
+            // Moderate-wide tempo spread (14-22%).
+            spread > 0.14 && minConfidence < 0.25 ->
+                AutomixTransitionMode.DOPPLER_PASS to "soft_rhythm_doppler"
+            spread > 0.14 && tempoDelta < -6.0 && energyDeltaDb <= -1.0 ->
+                AutomixTransitionMode.DOWNLIFTER to "falling_energy_downlifter"
+            spread > 0.14 && outVocalActive >= 0.38 ->
+                AutomixTransitionMode.DUB_THROW to "wide_vocal_dub_throw"
+            spread > 0.14 ->
+                AutomixTransitionMode.ECHO_OUT to "wide_tempo_echo"
+
+            // Soft / ambient / low-rhythm tracks.
+            minConfidence < 0.28 && energyDeltaDb <= -1.5 ->
+                AutomixTransitionMode.FADE_TO_FAR to "low_rhythm_fade_far"
+            minConfidence < 0.28 ->
+                AutomixTransitionMode.REVERB_WASH to "low_rhythm_wash"
+
+            // Protect vocal-forward pairs from lyric clash.
+            outVocalActive >= 0.48 && inVocalActive >= 0.48 ->
+                AutomixTransitionMode.VOCAL_HANDOFF to "vocal_overlap_handoff"
+
+            // Bass-heavy club pairs with locked tempo.
+            minBassRatioDb >= -5.5 && spread <= 0.07 && energyDeltaDb >= 2.5 && minConfidence >= 0.40 ->
+                AutomixTransitionMode.HYPE_LOOP_ROLL to "rising_drop_roll"
+            minBassRatioDb >= -5.5 && spread <= 0.07 && transitionBars >= 6 && minConfidence >= 0.40 ->
+                AutomixTransitionMode.CLUB_BASS_SWAP to "club_bass_matched"
+
+            // Tight harmonic / melodic pairs.
+            spread <= 0.045 && minConfidence >= 0.32 && transitionBars >= 16 ->
+                AutomixTransitionMode.HARMONIC_GLIDE to "long_harmonic_glide"
+            spread <= 0.045 && minConfidence >= 0.42 ->
+                AutomixTransitionMode.STEM_AWARE to "matched_tempo_beat"
+
+            // Close tempo blends (4.5-9%).
+            spread <= 0.09 && transitionBars >= 12 ->
+                AutomixTransitionMode.FILTER_SWEEP to "smooth_filter_sweep"
+            spread <= 0.09 && minConfidence >= 0.35 ->
+                AutomixTransitionMode.LOOP_MIX to "close_tempo_loop"
+            spread <= 0.09 ->
+                AutomixTransitionMode.HARMONIC_GLIDE to "close_melodic_glide"
+
+            // Moderate tempo blends (9-14%).
+            energyDeltaDb >= 1.5 ->
+                AutomixTransitionMode.THUNDER_DROP to "rising_energy_drop"
+            else ->
+                AutomixTransitionMode.PHRASE_CUT to "moderate_tempo_phrase"
         }
     }
 
@@ -953,7 +1069,7 @@ object AutomixEngine {
         outgoingFillEnabled: Boolean,
         loudnessControlEnabled: Boolean,
     ): AutomixBandGains {
-        val maxBar = totalBars.coerceAtLeast(2).toFloat()
+        val maxBar = totalBars.coerceAtLeast(1).toFloat()
         val scale = maxBar / DEFAULT_TRANSITION_BARS.toFloat()
         val b = (bar / scale).coerceIn(0f, DEFAULT_TRANSITION_BARS.toFloat())
         val progress = (bar / maxBar).coerceIn(0f, 1f)
@@ -994,6 +1110,269 @@ object AutomixEngine {
                     outgoingVocal = outG,
                     incomingVocal = inG,
                     echoSend = if (vocalAware) smoothRamp(b, cutPoint - 0.8f, cutPoint - 0.3f, 0f, 1f) * smoothRamp(b, cutPoint, cutPoint + 0.5f, 1f, 0f) else 0f,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.CLUB_BASS_SWAP -> {
+                val swapPoint = 4.0f
+                val outLow = fadeOut(b, swapPoint - 0.25f, swapPoint + 0.05f)
+                val inLow = fadeIn(b, swapPoint - 0.05f, swapPoint + 0.25f)
+                val outMid = fadeOut(b, 2.2f, 7.6f)
+                val inMid = fadeIn(b, 0.8f, 5.4f)
+                val outHigh = fadeOut(b, 3.0f, 7.8f)
+                val inHigh = fadeIn(b, 0.6f, 4.6f)
+                AutomixBandGains(
+                    outgoingFull = (0.4f * outLow + 0.35f * outMid + 0.25f * outHigh).coerceIn(0f, 1f),
+                    outgoingLow = outLow,
+                    outgoingMid = outMid,
+                    outgoingHigh = outHigh,
+                    incomingFull = (0.4f * inLow + 0.35f * inMid + 0.25f * inHigh).coerceIn(0f, 1f),
+                    incomingLow = inLow,
+                    incomingMid = inMid,
+                    incomingHigh = inHigh,
+                    outgoingVocal = outMid,
+                    incomingVocal = inMid,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.HARMONIC_GLIDE -> {
+                val outG = fadeOut(b, 0.6f, 7.6f)
+                val inG = fadeIn(b, 0.4f, 7.4f)
+                val outLow = fadeOut(b, 1.4f, 5.8f)
+                val inLow = fadeIn(b, 2.2f, 6.6f)
+                val revGlue = smoothRamp(b, 1.2f, 4.0f, 0f, 0.38f) * smoothRamp(b, 5.0f, 8.0f, 1f, 0f)
+                val lpWarm = smoothRamp(b, 3.6f, 7.8f, 0f, 0.42f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = outLow,
+                    outgoingMid = outG,
+                    outgoingHigh = (outG * (1f - 0.25f * lpWarm)).coerceIn(0f, 1f),
+                    incomingFull = inG,
+                    incomingLow = inLow,
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outG,
+                    incomingVocal = inG,
+                    reverbSend = revGlue,
+                    lowPassMix = lpWarm,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.DROP_CUT -> {
+                val cutPoint = 4.2f
+                val outG = fadeOut(b, cutPoint - 0.12f, cutPoint + 0.04f)
+                val inG = fadeIn(b, cutPoint - 0.04f, cutPoint + 0.08f)
+                val microEcho = smoothRamp(b, cutPoint - 0.45f, cutPoint - 0.08f, 0f, 0.72f) * smoothRamp(b, cutPoint + 0.1f, cutPoint + 1.2f, 1f, 0f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = outG,
+                    outgoingMid = outG,
+                    outgoingHigh = outG,
+                    incomingFull = inG,
+                    incomingLow = inG,
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outG,
+                    incomingVocal = inG,
+                    echoSend = microEcho,
+                    echoFeedback = if (microEcho > 0.05f) 0.42f else 0f,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.FILTER_SWEEP -> {
+                val outG = fadeOut(b, 2.2f, 7.6f)
+                val inG = fadeIn(b, 1.4f, 6.4f)
+                val outLp = smoothRamp(b, 0.8f, 7.4f, 0f, 0.92f)
+                val inLow = fadeIn(b, 1.0f, 4.4f)
+                val inMid = fadeIn(b, 2.2f, 5.8f)
+                val inHigh = fadeIn(b, 3.2f, 6.8f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = fadeOut(b, 1.8f, 5.2f),
+                    outgoingMid = outG,
+                    outgoingHigh = (outG * (1f - 0.6f * outLp)).coerceIn(0f, 1f),
+                    incomingFull = inG,
+                    incomingLow = inLow,
+                    incomingMid = inMid,
+                    incomingHigh = inHigh,
+                    outgoingVocal = outG,
+                    incomingVocal = inMid,
+                    outgoingDarkness = outLp,
+                    lowPassMix = outLp,
+                    reverbSend = smoothRamp(b, 3.0f, 6.0f, 0f, 0.28f) * smoothRamp(b, 6.4f, 8.0f, 1f, 0f),
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.DUB_THROW -> {
+                val cutPoint = 4.0f
+                val dryOut = fadeOut(b, cutPoint - 0.35f, cutPoint + 0.12f)
+                val inG = fadeIn(b, cutPoint - 0.25f, cutPoint + 0.6f)
+                val throwSpike = smoothRamp(b, cutPoint - 1.1f, cutPoint - 0.45f, 0f, 0.98f) * smoothRamp(b, cutPoint - 0.15f, cutPoint + 0.35f, 1f, 0.15f)
+                val fb = smoothRamp(b, cutPoint - 1.0f, cutPoint, 0.25f, 0.72f) * smoothRamp(b, 6.4f, 8.0f, 1f, 0.35f)
+                AutomixBandGains(
+                    outgoingFull = dryOut,
+                    outgoingLow = fadeOut(b, cutPoint - 0.8f, cutPoint - 0.1f),
+                    outgoingMid = dryOut,
+                    outgoingHigh = dryOut,
+                    incomingFull = inG,
+                    incomingLow = fadeIn(b, cutPoint, cutPoint + 0.5f),
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = dryOut,
+                    incomingVocal = inG,
+                    echoSend = throwSpike.coerceIn(0f, 1f),
+                    echoFeedback = fb.coerceIn(0f, 0.74f),
+                    dubFeedbackTone = 0.82f,
+                    reverbSend = smoothRamp(b, cutPoint - 0.5f, cutPoint + 0.3f, 0f, 0.36f) * smoothRamp(b, 6.0f, 8.0f, 1f, 0f),
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.HYPE_LOOP_ROLL -> {
+                val dropPoint = 5.4f
+                val outG = fadeOut(b, dropPoint - 0.22f, dropPoint + 0.08f)
+                val outLow = fadeOut(b, 2.2f, dropPoint - 0.6f)
+                val inG = fadeIn(b, dropPoint - 0.1f, dropPoint + 0.18f)
+                val loopAmt = smoothRamp(b, 1.4f, 2.0f, 0f, 1f) * smoothRamp(b, dropPoint - 0.05f, dropPoint + 0.18f, 1f, 0f)
+                val beatFraction =
+                    when {
+                        b < 2.6f -> 1.0f
+                        b < 3.4f -> 0.5f
+                        b < 4.2f -> 0.25f
+                        b < 4.85f -> 0.125f
+                        else -> 0.0625f
+                    }
+                val hpSweep = smoothRamp(b, 2.0f, dropPoint - 0.1f, 0f, 0.88f) * smoothRamp(b, dropPoint, dropPoint + 0.2f, 1f, 0f)
+                val echoBurst = smoothRamp(b, dropPoint - 0.55f, dropPoint, 0f, 0.82f) * smoothRamp(b, dropPoint + 0.25f, 7.6f, 1f, 0f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = outLow,
+                    outgoingMid = outG,
+                    outgoingHigh = outG,
+                    incomingFull = inG,
+                    incomingLow = inG,
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outG,
+                    incomingVocal = inG,
+                    echoSend = echoBurst,
+                    echoFeedback = if (echoBurst > 0.05f) 0.52f else 0f,
+                    reverbSend = smoothRamp(b, dropPoint - 0.45f, dropPoint + 0.05f, 0f, 0.48f) * smoothRamp(b, dropPoint + 0.6f, 7.5f, 1f, 0f),
+                    highPassMix = hpSweep,
+                    loopAmount = loopAmt.coerceIn(0f, 1f),
+                    loopBeatFraction = beatFraction,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.THUNDER_DROP -> {
+                val dropPoint = 4.6f
+                // Brief impact dip right before dropPoint creates a massive perceived slam on the incoming beat.
+                val preDip = 1f - 0.72f * smoothRamp(b, dropPoint - 0.45f, dropPoint - 0.08f, 0f, 1f)
+                val outDry = fadeOut(b, dropPoint - 0.12f, dropPoint + 0.05f) * preDip
+                val outLow = fadeOut(b, 2.0f, dropPoint - 0.6f)
+                val inG = fadeIn(b, dropPoint - 0.05f, dropPoint + 0.12f)
+                val hpRise = smoothRamp(b, 1.8f, dropPoint - 0.1f, 0f, 0.86f) * smoothRamp(b, dropPoint, dropPoint + 0.15f, 1f, 0f)
+                val boomRev = smoothRamp(b, dropPoint - 0.35f, dropPoint + 0.08f, 0f, 0.62f) * smoothRamp(b, dropPoint + 0.4f, 7.8f, 1f, 0f)
+                AutomixBandGains(
+                    outgoingFull = outDry,
+                    outgoingLow = outLow,
+                    outgoingMid = outDry,
+                    outgoingHigh = outDry,
+                    incomingFull = inG,
+                    incomingLow = inG,
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outDry,
+                    incomingVocal = inG,
+                    highPassMix = hpRise,
+                    reverbSend = boomRev,
+                    echoSend = smoothRamp(b, dropPoint - 0.6f, dropPoint - 0.1f, 0f, 0.55f) * smoothRamp(b, dropPoint + 0.2f, 7.0f, 1f, 0f),
+                    echoFeedback = 0.45f,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.VINYL_BACKSPIN -> {
+                val spinStart = 3.2f
+                val dropPoint = 4.5f
+                val dryOut = fadeOut(b, spinStart - 0.1f, spinStart + 0.35f)
+                val inG = fadeIn(b, dropPoint - 0.12f, dropPoint + 0.22f)
+                val rewindAmt =
+                    smoothRamp(b, spinStart, spinStart + 0.18f, 0f, 1f) *
+                        smoothRamp(b, dropPoint, dropPoint + 0.45f, 1f, 0f)
+                val revSplash =
+                    smoothRamp(b, spinStart, dropPoint, 0f, 0.58f) *
+                        smoothRamp(b, dropPoint + 0.3f, 7.2f, 1f, 0f)
+                AutomixBandGains(
+                    outgoingFull = dryOut,
+                    outgoingLow = fadeOut(b, spinStart - 0.2f, spinStart + 0.12f),
+                    outgoingMid = dryOut,
+                    outgoingHigh = dryOut,
+                    incomingFull = inG,
+                    incomingLow = inG,
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = dryOut,
+                    incomingVocal = inG,
+                    reverbSend = revSplash,
+                    rewindAmount = rewindAmt.coerceIn(0f, 1f),
+                    rewindMaxSpeed = 3.6f,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.DOPPLER_PASS -> {
+                val outG = fadeOut(b, 1.8f, 6.4f)
+                val inG = fadeIn(b, 2.2f, 6.8f)
+                val lpMix = smoothRamp(b, 1.6f, 6.4f, 0f, 0.90f)
+                val revSend = smoothRamp(b, 1.4f, 4.2f, 0f, 0.72f) * smoothRamp(b, 5.8f, 8.0f, 1f, 0.08f)
+                val pitchRate = 1.0f - 0.16f * smoothRamp(b, 1.6f, 6.2f, 0f, 1f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = fadeOut(b, 1.2f, 4.8f),
+                    outgoingMid = outG,
+                    outgoingHigh = (outG * (1f - 0.55f * lpMix)).coerceIn(0f, 1f),
+                    incomingFull = inG,
+                    incomingLow = fadeIn(b, 2.8f, 6.8f),
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outG,
+                    incomingVocal = inG,
+                    outgoingDarkness = lpMix,
+                    reverbSend = revSend,
+                    lowPassMix = lpMix,
+                    pitchGlideRate = pitchRate.coerceIn(0.75f, 1.0f),
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.DOWNLIFTER -> {
+                val outG = fadeOut(b, 1.2f, 7.0f)
+                val inG = fadeIn(b, 2.6f, 7.4f)
+                val lpMix = smoothRamp(b, 0.8f, 6.6f, 0f, 0.95f)
+                val revSend = smoothRamp(b, 1.2f, 4.6f, 0f, 0.82f) * smoothRamp(b, 6.2f, 8.0f, 1f, 0.10f)
+                val pitchRate = 1.0f - 0.20f * smoothRamp(b, 1.2f, 6.8f, 0f, 1f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = fadeOut(b, 1.0f, 5.2f),
+                    outgoingMid = outG,
+                    outgoingHigh = (outG * (1f - 0.7f * lpMix)).coerceIn(0f, 1f),
+                    incomingFull = inG,
+                    incomingLow = fadeIn(b, 3.2f, 7.6f),
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outG,
+                    incomingVocal = inG,
+                    outgoingDarkness = lpMix,
+                    reverbSend = revSend,
+                    lowPassMix = lpMix,
+                    pitchGlideRate = pitchRate.coerceIn(0.72f, 1.0f),
                     loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
                 )
             }
@@ -1383,6 +1762,9 @@ object AutomixEngine {
                 outgoingConfidence = outConfidence,
                 incomingConfidence = inConfidence,
                 bothAnalyzed = bothAnalyzed,
+                transitionBars = bars,
+                outgoingProfile = outgoingProfile,
+                incomingProfile = incomingProfile,
             )
 
         val outFlux = if (outgoingProfile != null) computeMultiBandFluxOnset(outgoingProfile) else FloatArray(0)
@@ -1422,8 +1804,8 @@ object AutomixEngine {
         val inCue = chooseCue(inCueCandidates, inBeats, outgoing = false, transitionBeats = transitionBeats)
 
         val rawTransitionSec = transitionBeats * (60.0 / planOutBpm)
-        val maxAllowedSec = min(outDuration * 0.45, inDuration * 0.45).coerceAtLeast(3.0)
-        val transitionDuration = rawTransitionSec.coerceIn(3.0, min(MAX_TRANSITION_DURATION_SECONDS, maxAllowedSec))
+        val maxAllowedSec = min(outDuration * 0.45, inDuration * 0.45).coerceAtLeast(1.0)
+        val transitionDuration = rawTransitionSec.coerceIn(1.0, min(MAX_TRANSITION_DURATION_SECONDS, maxAllowedSec))
         val outStart = (outCue.snappedSeconds - transitionDuration).coerceIn(0.0, max(0.0, outDuration - transitionDuration))
         val inStart = (inCue.snappedSeconds - transitionDuration * 0.5).coerceIn(0.0, max(0.0, inDuration - transitionDuration))
         val beatLocked = isBeatLockedMode(selectedMode)

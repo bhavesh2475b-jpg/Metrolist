@@ -198,7 +198,7 @@ internal class AndroidQueueTransitions(
                                 ?.times(1_000.0)
                                 ?.toLong()
                         plannedMs ?: (Settings.shared.automixTransitionBars * 2_000L).coerceIn(
-                            4_000L,
+                            1_000L,
                             AutomixEngine.MAX_TRANSITION_DURATION_MS,
                         )
                     } else {

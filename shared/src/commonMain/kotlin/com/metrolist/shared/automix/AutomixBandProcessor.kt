@@ -54,6 +54,9 @@ class AutomixBandProcessor(
     private var currentEchoFeedback = 0f
     private var currentReverbSend = 0f
     private var currentLowPassMix = 0f
+    private var currentHighPassMix = 0f
+    private var currentPitchGlideRate = 1f
+    private var currentDubFeedbackTone = 0f
     private var currentLoopAmount = 0f
     private var currentRewindAmount = 0f
 
@@ -61,11 +64,13 @@ class AutomixBandProcessor(
     private val maxEchoSamples = (sr * 2.2).toInt().coerceAtLeast(1)
     private val echoBuffer = FloatArray(maxEchoSamples)
     private var echoWriteIdx = 0
+    private var echoFbLpState = 0f
 
-    // Distance / air-absorption 1-pole low-pass filter state per channel.
+    // Distance / air-absorption 1-pole low-pass and rising tension high-pass state per channel.
     private val distanceLpState = FloatArray(ch)
+    private val tensionHpLpState = FloatArray(ch)
 
-    // Lazily allocated Schroeder reverb (~30 KB) and shared loop/rewind buffer (~480 KB).
+    // Lazily allocated Schroeder reverb (~30 KB) and shared loop/rewind/pitch-glide buffer (~480 KB).
     private var reverb: SchroederReverb? = null
     private val maxLoopSamples = (sr * 2.5).toInt().coerceAtLeast(1024)
     private var loopBuffer: FloatArray? = null
@@ -78,6 +83,7 @@ class AutomixBandProcessor(
     private var rewindAnchor = 0
     private var rewindCursor = 0.0
     private var rewindSpeed = 1.15
+    private var pitchGlideLag = 0.0
 
     // Envelope collection (10 ms default = 100 Hz for accurate BPM and beat phase tracking).
     val hopFrames: Int = (sr * frameDurationSeconds.coerceIn(0.005, 0.05)).toInt().coerceAtLeast(1)
@@ -95,7 +101,9 @@ class AutomixBandProcessor(
         lpHigh.reset()
         echoBuffer.fill(0f)
         echoWriteIdx = 0
+        echoFbLpState = 0f
         distanceLpState.fill(0f)
+        tensionHpLpState.fill(0f)
         reverb?.reset()
         loopBuffer?.fill(0f)
         loopWriteIdx = 0
@@ -107,6 +115,7 @@ class AutomixBandProcessor(
         rewindAnchor = 0
         rewindCursor = 0.0
         rewindSpeed = 1.15
+        pitchGlideLag = 0.0
         currentLowGain = 1f
         currentMidGain = 1f
         currentHighGain = 1f
@@ -115,6 +124,9 @@ class AutomixBandProcessor(
         currentEchoFeedback = 0f
         currentReverbSend = 0f
         currentLowPassMix = 0f
+        currentHighPassMix = 0f
+        currentPitchGlideRate = 1f
+        currentDubFeedbackTone = 0f
         currentLoopAmount = 0f
         currentRewindAmount = 0f
         resetEnvelopeAccumulator()
@@ -183,6 +195,10 @@ class AutomixBandProcessor(
         loopBeatFraction: Float = 1f,
         targetRewindAmount: Float = 0f,
         recordLoopBuffer: Boolean = false,
+        targetHighPassMix: Float = 0f,
+        targetPitchGlideRate: Float = 1f,
+        rewindMaxSpeed: Float = 2.6f,
+        targetDubFeedbackTone: Float = 0f,
     ) {
         val frames = sampleCount / ch
         if (frames <= 0) return
@@ -192,11 +208,17 @@ class AutomixBandProcessor(
         val highStep = (targetHighGain - currentHighGain) / rampDenom
         val loudStep = (targetLoudnessGain - currentLoudnessGain) / rampDenom
         val echoStep = (targetEchoSend - currentEchoSend) / rampDenom
-        val fbStep = (targetEchoFeedback.coerceIn(0f, 0.72f) - currentEchoFeedback) / rampDenom
+        val fbStep = (targetEchoFeedback.coerceIn(0f, 0.74f) - currentEchoFeedback) / rampDenom
         val revStep = (targetReverbSend.coerceIn(0f, 1f) - currentReverbSend) / rampDenom
         val lpStep = (targetLowPassMix.coerceIn(0f, 1f) - currentLowPassMix) / rampDenom
+        val hpStep = (targetHighPassMix.coerceIn(0f, 1f) - currentHighPassMix) / rampDenom
+        val glideTarget = targetPitchGlideRate.coerceIn(0.72f, 1.0f)
+        val glideStep = (glideTarget - currentPitchGlideRate) / rampDenom
+        val dubToneStep = (targetDubFeedbackTone.coerceIn(0f, 1f) - currentDubFeedbackTone) / rampDenom
         val loopStep = (targetLoopAmount.coerceIn(0f, 1f) - currentLoopAmount) / rampDenom
         val rewindStep = (targetRewindAmount.coerceIn(0f, 1f) - currentRewindAmount) / rampDenom
+        val safeRewindMax = rewindMaxSpeed.coerceIn(1.5f, 4.0f).toDouble()
+        val rewindAccel = if (safeRewindMax > 3.0f) 0.000085 else 0.000045
 
         val d1 = beatDelaySamples.coerceIn(1, maxEchoSamples / 3 - 1)
         val d2 = (d1 * 2).coerceAtMost(maxEchoSamples - 1)
@@ -210,7 +232,8 @@ class AutomixBandProcessor(
                 null
             }
 
-        val needLoopBuf = recordLoopBuffer || targetLoopAmount > 0.001f || targetRewindAmount > 0.001f
+        val needPitchGlide = glideTarget < 0.995f || currentPitchGlideRate < 0.995f
+        val needLoopBuf = recordLoopBuffer || targetLoopAmount > 0.001f || targetRewindAmount > 0.001f || needPitchGlide
         val activeLoopBuf =
             if (needLoopBuf) {
                 loopBuffer ?: FloatArray(maxLoopSamples).also { loopBuffer = it }
@@ -219,7 +242,7 @@ class AutomixBandProcessor(
             }
         val minLoopLen = max(128, (sr * 0.05).toInt())
         val loopLen =
-            (beatDelaySamples * loopBeatFraction.coerceIn(0.125f, 4f))
+            (beatDelaySamples * loopBeatFraction.coerceIn(0.0625f, 4f))
                 .roundToInt()
                 .coerceIn(minLoopLen, maxLoopSamples - 1)
         val loopFadeLen = min(loopLen / 6, (sr * 0.006).toInt()).coerceAtLeast(16)
@@ -231,7 +254,10 @@ class AutomixBandProcessor(
         if (targetRewindAmount <= 0.001f && currentRewindAmount <= 0.001f) {
             rewindLocked = false
             rewindCursor = 0.0
-            rewindSpeed = 1.15
+            rewindSpeed = if (safeRewindMax > 3.0) 1.45 else 1.15
+        }
+        if (!needPitchGlide) {
+            pitchGlideLag = 0.0
         }
 
         var idx = 0
@@ -244,6 +270,9 @@ class AutomixBandProcessor(
             currentEchoFeedback += fbStep
             currentReverbSend += revStep
             currentLowPassMix += lpStep
+            currentHighPassMix += hpStep
+            currentPitchGlideRate += glideStep
+            currentDubFeedbackTone += dubToneStep
             currentLoopAmount += loopStep
             currentRewindAmount += rewindStep
 
@@ -254,6 +283,15 @@ class AutomixBandProcessor(
                     (1.0 - exp(-2.0 * PI * cutoffHz / sr)).toFloat().coerceIn(0.01f, 0.99f)
                 } else {
                     1f
+                }
+
+            // Update dynamic rising tension high-pass coefficient (80 Hz -> 2.4 kHz).
+            val hpCoeff =
+                if (currentHighPassMix > 0.001f) {
+                    val cutoffHz = 80.0 * exp(currentHighPassMix * 3.40)
+                    (1.0 - exp(-2.0 * PI * cutoffHz / sr)).toFloat().coerceIn(0.005f, 0.95f)
+                } else {
+                    0f
                 }
 
             var loopSample = 0f
@@ -284,7 +322,7 @@ class AutomixBandProcessor(
                     rewindLocked = true
                     rewindAnchor = loopWriteIdx
                     rewindCursor = 0.0
-                    rewindSpeed = 1.15
+                    rewindSpeed = if (safeRewindMax > 3.0) 1.45 else 1.15
                 }
                 val maxRead = (loopFilled - 2).coerceAtLeast(1).toDouble()
                 val readOffset = rewindCursor.coerceIn(0.0, maxRead)
@@ -296,7 +334,21 @@ class AutomixBandProcessor(
                 val tailFade = ((maxRead - readOffset) / max(1.0, sr * 0.12)).toFloat().coerceIn(0f, 1f)
                 rewindSample = raw * tailFade
                 rewindCursor += rewindSpeed
-                rewindSpeed = (rewindSpeed + 0.000045).coerceAtMost(2.6)
+                rewindSpeed = (rewindSpeed + rewindAccel).coerceAtMost(safeRewindMax)
+            }
+
+            // Tape-style pitch/speed drop reading smoothly behind the live write head.
+            var glideSample = 0f
+            val glideBlend = ((1f - currentPitchGlideRate) / 0.06f).coerceIn(0f, 1f)
+            if (glideBlend > 0.001f && loopReady && !loopLocked && !rewindLocked) {
+                pitchGlideLag = (pitchGlideLag + (1.0 - currentPitchGlideRate)).coerceIn(0.0, (loopFilled - 3).coerceAtLeast(1).toDouble())
+                val baseIdx = floor(pitchGlideLag).toInt()
+                val frac = (pitchGlideLag - baseIdx).toFloat()
+                val iA = (loopWriteIdx - 1 - baseIdx + maxLoopSamples * 2) % maxLoopSamples
+                val iB = (loopWriteIdx - 2 - baseIdx + maxLoopSamples * 2) % maxLoopSamples
+                val raw = activeLoopBuf[iA] + (activeLoopBuf[iB] - activeLoopBuf[iA]) * frac
+                val edgeFade = (((loopFilled - 3) - pitchGlideLag) / max(1.0, sr * 0.15)).toFloat().coerceIn(0f, 1f)
+                glideSample = raw * edgeFade
             }
 
             var mono = 0f
@@ -323,11 +375,21 @@ class AutomixBandProcessor(
                 }
 
                 var out = (low * currentLowGain + mid * currentMidGain + high * currentHighGain)
+                if (glideBlend > 0.001f && loopReady && !loopLocked && !rewindLocked) {
+                    out = out * (1f - glideBlend) + glideSample * glideBlend
+                }
                 if (currentLoopAmount > 0.001f && loopReady) {
                     out = out * (1f - currentLoopAmount) + loopSample * currentLoopAmount
                 }
                 if (currentRewindAmount > 0.001f && loopReady) {
                     out = out * (1f - currentRewindAmount) + rewindSample * currentRewindAmount
+                }
+                if (currentHighPassMix > 0.001f) {
+                    tensionHpLpState[c] += hpCoeff * (out - tensionHpLpState[c])
+                    val hpOut = out - tensionHpLpState[c]
+                    out = out * (1f - currentHighPassMix) + hpOut * currentHighPassMix
+                } else {
+                    tensionHpLpState[c] = out
                 }
                 if (currentLowPassMix > 0.001f) {
                     distanceLpState[c] += lpCoeff * (out - distanceLpState[c])
@@ -353,7 +415,7 @@ class AutomixBandProcessor(
             }
 
             val monoDry = mono / ch
-            if (activeLoopBuf != null && recordLoopBuffer && !loopLocked && !rewindLocked) {
+            if (activeLoopBuf != null && (recordLoopBuffer || needPitchGlide) && !loopLocked && !rewindLocked) {
                 activeLoopBuf[loopWriteIdx] = monoDry
                 loopWriteIdx = (loopWriteIdx + 1) % maxLoopSamples
                 if (loopFilled < maxLoopSamples) loopFilled++
@@ -364,6 +426,7 @@ class AutomixBandProcessor(
                     when {
                         currentRewindAmount > 0.05f && loopReady -> rewindSample
                         currentLoopAmount > 0.05f && loopReady -> loopSample
+                        glideBlend > 0.05f && loopReady -> glideSample
                         else -> monoDry
                     }
                 val revWet = activeReverb.process(revSource * currentReverbSend) * 0.55f
@@ -378,8 +441,17 @@ class AutomixBandProcessor(
             val echoSource = if (currentEchoFeedback > 0.05f) fullEchoMono / ch else vocalMono / ch
             val echoFbSample =
                 if (currentEchoFeedback > 0.001f) {
-                    (echoWetMono / ch) * currentEchoFeedback
+                    val rawFb = (echoWetMono / ch) * currentEchoFeedback
+                    if (currentDubFeedbackTone > 0.001f) {
+                        val fbLpCoeff = (0.45f - 0.34f * currentDubFeedbackTone).coerceIn(0.08f, 0.5f)
+                        echoFbLpState += fbLpCoeff * (rawFb - echoFbLpState)
+                        rawFb * (1f - currentDubFeedbackTone) + echoFbLpState * currentDubFeedbackTone
+                    } else {
+                        echoFbLpState = rawFb
+                        rawFb
+                    }
                 } else {
+                    echoFbLpState = 0f
                     0f
                 }
             echoBuffer[echoWriteIdx] = (echoSource * currentEchoSend + echoFbSample).coerceIn(-1.2f, 1.2f)
@@ -399,9 +471,12 @@ class AutomixBandProcessor(
         currentHighGain = targetHighGain
         currentLoudnessGain = targetLoudnessGain
         currentEchoSend = targetEchoSend
-        currentEchoFeedback = targetEchoFeedback.coerceIn(0f, 0.72f)
+        currentEchoFeedback = targetEchoFeedback.coerceIn(0f, 0.74f)
         currentReverbSend = targetReverbSend.coerceIn(0f, 1f)
         currentLowPassMix = targetLowPassMix.coerceIn(0f, 1f)
+        currentHighPassMix = targetHighPassMix.coerceIn(0f, 1f)
+        currentPitchGlideRate = glideTarget
+        currentDubFeedbackTone = targetDubFeedbackTone.coerceIn(0f, 1f)
         currentLoopAmount = targetLoopAmount.coerceIn(0f, 1f)
         currentRewindAmount = targetRewindAmount.coerceIn(0f, 1f)
     }

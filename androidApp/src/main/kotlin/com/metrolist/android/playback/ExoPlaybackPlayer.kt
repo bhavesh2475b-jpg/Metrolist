@@ -1191,7 +1191,7 @@ class ExoPlaybackPlayer(
                         (Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled) to
                             if (Settings.shared.automixEnabled) {
                                 (Settings.shared.automixTransitionBars * 2.5f).coerceIn(
-                                    8f,
+                                    2f,
                                     AutomixEngine.MAX_TRANSITION_DURATION_SECONDS.toFloat(),
                                 )
                             } else {
@@ -2449,6 +2449,10 @@ class ExoPlaybackPlayer(
                 echoFeedback = bandGains.echoFeedback,
                 reverbSend = bandGains.reverbSend,
                 lowPassMix = bandGains.lowPassMix,
+                highPassMix = bandGains.highPassMix,
+                pitchGlideRate = bandGains.pitchGlideRate,
+                rewindMaxSpeed = bandGains.rewindMaxSpeed,
+                dubFeedbackTone = bandGains.dubFeedbackTone,
                 loopAmount = bandGains.loopAmount,
                 loopBeatFraction = bandGains.loopBeatFraction,
                 rewindAmount = bandGains.rewindAmount,

@@ -102,8 +102,16 @@ import com.metrolist.shared.generated.resources.automix_legend_in
 import com.metrolist.shared.generated.resources.automix_legend_out
 import com.metrolist.shared.generated.resources.automix_legend_vocal
 import com.metrolist.shared.generated.resources.automix_mode_auto
+import com.metrolist.shared.generated.resources.automix_mode_club_bass_swap
+import com.metrolist.shared.generated.resources.automix_mode_doppler_pass
+import com.metrolist.shared.generated.resources.automix_mode_downlifter
+import com.metrolist.shared.generated.resources.automix_mode_drop_cut
+import com.metrolist.shared.generated.resources.automix_mode_dub_throw
 import com.metrolist.shared.generated.resources.automix_mode_echo_out
 import com.metrolist.shared.generated.resources.automix_mode_fade_to_far
+import com.metrolist.shared.generated.resources.automix_mode_filter_sweep
+import com.metrolist.shared.generated.resources.automix_mode_harmonic_glide
+import com.metrolist.shared.generated.resources.automix_mode_hype_loop_roll
 import com.metrolist.shared.generated.resources.automix_mode_loop_mix
 import com.metrolist.shared.generated.resources.automix_mode_loop_roll
 import com.metrolist.shared.generated.resources.automix_mode_phrase_cut
@@ -111,6 +119,8 @@ import com.metrolist.shared.generated.resources.automix_mode_reverb_wash
 import com.metrolist.shared.generated.resources.automix_mode_rewind_wash
 import com.metrolist.shared.generated.resources.automix_mode_smooth_blend
 import com.metrolist.shared.generated.resources.automix_mode_stem_aware
+import com.metrolist.shared.generated.resources.automix_mode_thunder_drop
+import com.metrolist.shared.generated.resources.automix_mode_vinyl_backspin
 import com.metrolist.shared.generated.resources.automix_mode_vocal_handoff
 import com.metrolist.shared.generated.resources.automix_no_pair
 import com.metrolist.shared.generated.resources.automix_note_dsp
@@ -120,11 +130,27 @@ import com.metrolist.shared.generated.resources.automix_raw_json
 import com.metrolist.shared.generated.resources.automix_reanalyze
 import com.metrolist.shared.generated.resources.automix_reason_awaiting
 import com.metrolist.shared.generated.resources.automix_reason_close_loop
+import com.metrolist.shared.generated.resources.automix_reason_close_melodic
+import com.metrolist.shared.generated.resources.automix_reason_club_bass
+import com.metrolist.shared.generated.resources.automix_reason_falling_downlifter
+import com.metrolist.shared.generated.resources.automix_reason_filter_sweep
+import com.metrolist.shared.generated.resources.automix_reason_long_harmonic
 import com.metrolist.shared.generated.resources.automix_reason_low_conf_fade
+import com.metrolist.shared.generated.resources.automix_reason_low_rhythm_wash
 import com.metrolist.shared.generated.resources.automix_reason_manual
 import com.metrolist.shared.generated.resources.automix_reason_matched
 import com.metrolist.shared.generated.resources.automix_reason_phrase
+import com.metrolist.shared.generated.resources.automix_reason_rising_drop
+import com.metrolist.shared.generated.resources.automix_reason_rising_roll
+import com.metrolist.shared.generated.resources.automix_reason_short_backspin
+import com.metrolist.shared.generated.resources.automix_reason_short_beat_drop
+import com.metrolist.shared.generated.resources.automix_reason_short_dub_throw
+import com.metrolist.shared.generated.resources.automix_reason_short_energy_drop
+import com.metrolist.shared.generated.resources.automix_reason_soft_doppler
+import com.metrolist.shared.generated.resources.automix_reason_vocal_overlap
+import com.metrolist.shared.generated.resources.automix_reason_wide_backspin
 import com.metrolist.shared.generated.resources.automix_reason_wide_echo
+import com.metrolist.shared.generated.resources.automix_reason_wide_vocal_dub
 import com.metrolist.shared.generated.resources.automix_reason_wide_wash
 import com.metrolist.shared.generated.resources.automix_source_captured
 import com.metrolist.shared.generated.resources.automix_source_estimated
@@ -666,13 +692,23 @@ private fun modeLabel(mode: AutomixTransitionMode): String =
     when (mode) {
         AutomixTransitionMode.AUTO -> stringResource(Res.string.automix_mode_auto)
         AutomixTransitionMode.STEM_AWARE -> stringResource(Res.string.automix_mode_stem_aware)
+        AutomixTransitionMode.CLUB_BASS_SWAP -> stringResource(Res.string.automix_mode_club_bass_swap)
+        AutomixTransitionMode.HARMONIC_GLIDE -> stringResource(Res.string.automix_mode_harmonic_glide)
         AutomixTransitionMode.VOCAL_HANDOFF -> stringResource(Res.string.automix_mode_vocal_handoff)
+        AutomixTransitionMode.FILTER_SWEEP -> stringResource(Res.string.automix_mode_filter_sweep)
         AutomixTransitionMode.LOOP_MIX -> stringResource(Res.string.automix_mode_loop_mix)
         AutomixTransitionMode.LOOP_ROLL -> stringResource(Res.string.automix_mode_loop_roll)
+        AutomixTransitionMode.HYPE_LOOP_ROLL -> stringResource(Res.string.automix_mode_hype_loop_roll)
         AutomixTransitionMode.PHRASE_CUT -> stringResource(Res.string.automix_mode_phrase_cut)
+        AutomixTransitionMode.DROP_CUT -> stringResource(Res.string.automix_mode_drop_cut)
+        AutomixTransitionMode.THUNDER_DROP -> stringResource(Res.string.automix_mode_thunder_drop)
         AutomixTransitionMode.ECHO_OUT -> stringResource(Res.string.automix_mode_echo_out)
+        AutomixTransitionMode.DUB_THROW -> stringResource(Res.string.automix_mode_dub_throw)
         AutomixTransitionMode.REVERB_WASH -> stringResource(Res.string.automix_mode_reverb_wash)
         AutomixTransitionMode.REWIND_WASH -> stringResource(Res.string.automix_mode_rewind_wash)
+        AutomixTransitionMode.VINYL_BACKSPIN -> stringResource(Res.string.automix_mode_vinyl_backspin)
+        AutomixTransitionMode.DOPPLER_PASS -> stringResource(Res.string.automix_mode_doppler_pass)
+        AutomixTransitionMode.DOWNLIFTER -> stringResource(Res.string.automix_mode_downlifter)
         AutomixTransitionMode.FADE_TO_FAR -> stringResource(Res.string.automix_mode_fade_to_far)
         AutomixTransitionMode.SMOOTH_BLEND -> stringResource(Res.string.automix_mode_smooth_blend)
     }
@@ -680,12 +716,28 @@ private fun modeLabel(mode: AutomixTransitionMode): String =
 @Composable
 private fun selectionReasonLabel(reason: String): String =
     when (reason) {
-        "matched_tempo_beat" -> stringResource(Res.string.automix_reason_matched)
-        "close_tempo_loop" -> stringResource(Res.string.automix_reason_close_loop)
-        "moderate_tempo_phrase" -> stringResource(Res.string.automix_reason_phrase)
-        "wide_tempo_echo" -> stringResource(Res.string.automix_reason_wide_echo)
+        "short_energy_drop" -> stringResource(Res.string.automix_reason_short_energy_drop)
+        "short_beat_drop" -> stringResource(Res.string.automix_reason_short_beat_drop)
+        "short_dub_throw" -> stringResource(Res.string.automix_reason_short_dub_throw)
+        "short_tempo_backspin" -> stringResource(Res.string.automix_reason_short_backspin)
+        "falling_energy_downlifter" -> stringResource(Res.string.automix_reason_falling_downlifter)
+        "wide_tempo_backspin" -> stringResource(Res.string.automix_reason_wide_backspin)
         "wide_tempo_wash" -> stringResource(Res.string.automix_reason_wide_wash)
+        "soft_rhythm_doppler" -> stringResource(Res.string.automix_reason_soft_doppler)
+        "wide_vocal_dub_throw" -> stringResource(Res.string.automix_reason_wide_vocal_dub)
+        "wide_tempo_echo" -> stringResource(Res.string.automix_reason_wide_echo)
         "low_rhythm_fade_far" -> stringResource(Res.string.automix_reason_low_conf_fade)
+        "low_rhythm_wash" -> stringResource(Res.string.automix_reason_low_rhythm_wash)
+        "vocal_overlap_handoff" -> stringResource(Res.string.automix_reason_vocal_overlap)
+        "rising_drop_roll" -> stringResource(Res.string.automix_reason_rising_roll)
+        "club_bass_matched" -> stringResource(Res.string.automix_reason_club_bass)
+        "long_harmonic_glide" -> stringResource(Res.string.automix_reason_long_harmonic)
+        "matched_tempo_beat" -> stringResource(Res.string.automix_reason_matched)
+        "smooth_filter_sweep" -> stringResource(Res.string.automix_reason_filter_sweep)
+        "close_tempo_loop" -> stringResource(Res.string.automix_reason_close_loop)
+        "close_melodic_glide" -> stringResource(Res.string.automix_reason_close_melodic)
+        "rising_energy_drop" -> stringResource(Res.string.automix_reason_rising_drop)
+        "moderate_tempo_phrase" -> stringResource(Res.string.automix_reason_phrase)
         "awaiting_analysis" -> stringResource(Res.string.automix_reason_awaiting)
         else -> stringResource(Res.string.automix_reason_manual)
     }
@@ -756,13 +808,13 @@ private fun TransitionTimelineCanvas(
     val cueColor = MaterialTheme.colorScheme.outline
 
     Canvas(modifier = modifier) {
-        val totalBars = report.transitionBars.coerceAtLeast(2).toFloat()
+        val totalBars = report.transitionBars.coerceAtLeast(1).toFloat()
         val steps = 48
         val padY = 8.dp.toPx()
         val chartH = (size.height - padY * 2f).coerceAtLeast(1f)
 
         // Vertical bar grid lines (keep readable at 32-64 bars by stepping by 2 or 4 bars).
-        val barCount = report.transitionBars.coerceAtLeast(2)
+        val barCount = report.transitionBars.coerceAtLeast(1)
         val gridStep =
             when {
                 barCount > 32 -> 4
