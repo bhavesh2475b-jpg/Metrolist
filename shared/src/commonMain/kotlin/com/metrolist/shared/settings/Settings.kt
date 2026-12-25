@@ -15,6 +15,8 @@ import com.metrolist.shared.BuildConfig
 import com.metrolist.shared.api.lyrics.AiProviderPreset
 import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.auth.hasSupportedYouTubeAuthCookie
+import com.metrolist.shared.automix.AutomixEngine
+import com.metrolist.shared.automix.AutomixTransitionMode
 import com.metrolist.shared.backup.AutoBackupFrequency
 import com.metrolist.shared.constants.ActiveLyricsAboveArtworkKey
 import com.metrolist.shared.constants.ActiveLyricsTextPositionKey
@@ -54,6 +56,18 @@ import com.metrolist.shared.constants.AutoBackupLastSuccessEpochKey
 import com.metrolist.shared.constants.AutoDownloadPlaylistAdditionsKey
 import com.metrolist.shared.constants.AutoInstallUpdatesKey
 import com.metrolist.shared.constants.AutoPureBlackKey
+import com.metrolist.shared.constants.AutomixCueSensitivityKey
+import com.metrolist.shared.constants.AutomixEnabledKey
+import com.metrolist.shared.constants.AutomixFrequencyStagingKey
+import com.metrolist.shared.constants.AutomixLoudnessControlKey
+import com.metrolist.shared.constants.AutomixOutgoingFillKey
+import com.metrolist.shared.constants.AutomixQualityGateKey
+import com.metrolist.shared.constants.AutomixShowTransitionUiKey
+import com.metrolist.shared.constants.AutomixTempoMatchingKey
+import com.metrolist.shared.constants.AutomixTempoReleaseSecondsKey
+import com.metrolist.shared.constants.AutomixTransitionBarsKey
+import com.metrolist.shared.constants.AutomixTransitionModeKey
+import com.metrolist.shared.constants.AutomixVocalAwareKey
 import com.metrolist.shared.constants.BlockAiSlopArtistsKey
 import com.metrolist.shared.constants.BlockedArtistsUndoHintShownKey
 import com.metrolist.shared.constants.BlockedSongsUndoHintShownKey
@@ -565,6 +579,18 @@ class Settings(
     var crossfadeEnabled by preference(false)
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
+    var automixEnabled by preference(AutomixEnabledKey, false)
+    var automixTransitionMode by preference(AutomixTransitionModeKey, AutomixTransitionMode.STEM_AWARE)
+    var automixTransitionBars by preference(AutomixTransitionBarsKey, AutomixEngine.DEFAULT_TRANSITION_BARS)
+    var automixTempoMatching by preference(AutomixTempoMatchingKey, true)
+    var automixVocalAware by preference(AutomixVocalAwareKey, true)
+    var automixCueSensitivity by preference(AutomixCueSensitivityKey, AutomixEngine.DEFAULT_CUE_SENSITIVITY.toFloat())
+    var automixOutgoingFill by preference(AutomixOutgoingFillKey, true)
+    var automixFrequencyStaging by preference(AutomixFrequencyStagingKey, true)
+    var automixTempoReleaseSeconds by preference(AutomixTempoReleaseSecondsKey, AutomixEngine.DEFAULT_TEMPO_RELEASE_SECONDS.toFloat())
+    var automixLoudnessControl by preference(AutomixLoudnessControlKey, true)
+    var automixQualityGate by preference(AutomixQualityGateKey, true)
+    var automixShowTransitionUi by preference(AutomixShowTransitionUiKey, true)
     var audioOffloadFailedBuild by preference(AudioOffloadFailedBuildKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)

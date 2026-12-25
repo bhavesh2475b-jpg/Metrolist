@@ -1,0 +1,209 @@
+/*
+ * Metrolist Project (C) 2026
+ * Licensed under GPL-3.0 | See git history for contributors
+ */
+
+package com.metrolist.shared.automix
+
+import com.metrolist.shared.model.SongItem
+
+enum class AutomixTransitionMode {
+    STEM_AWARE,
+    SMOOTH_BLEND,
+    PHRASE_CUT,
+}
+
+enum class AutomixCueSource {
+    STRUCTURAL_ENERGY,
+    BEAT_GRID_FALLBACK,
+}
+
+enum class AutomixAnalysisStatus {
+    IDLE,
+    CAPTURING,
+    ANALYZING,
+    READY,
+    FALLBACK,
+}
+
+enum class AutomixTransitionPhase {
+    IDLE,
+    ANALYZING,
+    PRE_BLEND,
+    BASS_SWAP,
+    VOCAL_HANDOFF,
+    TEMPO_RELEASE,
+    COMPLETED,
+    FALLBACK,
+}
+
+data class AutomixTempoCandidate(
+    val bpm: Double,
+    val strength: Double,
+)
+
+data class AutomixBeatAnalysis(
+    val tempoBpm: Double,
+    val tempoCandidates: List<AutomixTempoCandidate>,
+    val beatTimesSeconds: List<Double>,
+    val durationSeconds: Double,
+)
+
+data class AutomixVocalHandoffPlan(
+    val fadeStartBar: Float,
+    val fadeEndBar: Float,
+    val phraseEndBar: Float,
+    val lastActiveSeconds: Double,
+    val quietThresholdDb: Double,
+    val halfBarLevelsDb: List<Float>,
+)
+
+data class AutomixVocalRevealPlan(
+    val fadeStartSeconds: Double,
+    val lineStartSeconds: Double,
+    val fadeEndSeconds: Double,
+    val fadeLeadSeconds: Double,
+    val fadeTailSeconds: Double,
+    val lineGain: Float,
+    val waitAfterReleaseSeconds: Double,
+    val precedingQuietGapSeconds: Double,
+    val usedShortBreathPass: Boolean,
+)
+
+data class AutomixCueSynchronousVocalPlan(
+    val enabled: Boolean,
+    val cueSeconds: Double,
+    val onsetSeconds: Double,
+    val fadeStartSeconds: Double,
+    val fadeEndSeconds: Double,
+    val onsetDistanceFromCueSeconds: Double,
+    val vocalRiseDb: Double,
+    val outgoingPostCueVocalDb: Double,
+    val outgoingQuietThresholdDb: Double,
+    val cueTransitionFraction: Double,
+    val playbackRate: Double,
+)
+
+data class AutomixTempoReleasePoint(
+    val controlPoint: Int,
+    val sourceSeconds: Double,
+    val targetSeconds: Double,
+    val playbackRate: Double,
+    val segmentPlaybackRate: Double,
+    val targetPulseBpm: Double,
+)
+
+data class AutomixTempoMap(
+    val initialPlaybackRate: Double,
+    val matchedPulseIntervalSeconds: Double,
+    val outgoingNativePulseIntervalSeconds: Double,
+    val incomingNativePulseIntervalSeconds: Double,
+    val transitionStartSeconds: Double,
+    val cueTargetSeconds: Double,
+    val releaseDurationSeconds: Double,
+    val releasePoints: List<AutomixTempoReleasePoint>,
+    val monotonic: Boolean,
+)
+
+data class AutomixDrumGridQa(
+    val attackCount: Int,
+    val drumSubdivision: Int,
+    val measuredPulseBpm: Double,
+    val medianSignedPhaseMs: Double,
+    val medianAbsolutePhaseMs: Double,
+    val p90AbsolutePhaseMs: Double,
+    val thresholdMs: Double,
+    val passed: Boolean,
+)
+
+data class AutomixBandGains(
+    val outgoingFull: Float = 1f,
+    val outgoingLow: Float = 1f,
+    val outgoingMid: Float = 1f,
+    val outgoingHigh: Float = 1f,
+    val incomingFull: Float = 0f,
+    val incomingLow: Float = 0f,
+    val incomingMid: Float = 0f,
+    val incomingHigh: Float = 0f,
+    val outgoingVocal: Float = 1f,
+    val incomingVocal: Float = 0f,
+    val outgoingDarkness: Float = 0f,
+    val incomingLowReveal: Float = 0f,
+    val echoSend: Float = 0f,
+    val loudnessGain: Float = 1f,
+)
+
+data class AutomixTrackProfile(
+    val songId: String,
+    val durationSeconds: Double,
+    val sampleRate: Int,
+    val hopLength: Int,
+    val onsetStrength: FloatArray,
+    val fullRmsDb: FloatArray,
+    val lowBandDb: FloatArray,
+    val vocalBandDb: FloatArray,
+    val highBandDb: FloatArray,
+    val capturedFrames: Int,
+) {
+    val frameSeconds: Double get() = hopLength.toDouble() / sampleRate.coerceAtLeast(1)
+    val hasCapturedAudio: Boolean get() = capturedFrames >= 16
+}
+
+data class AutomixAnalysisReport(
+    val outgoingSongId: String,
+    val outgoingTitle: String,
+    val outgoingArtist: String,
+    val outgoingDurationSeconds: Double,
+    val incomingSongId: String,
+    val incomingTitle: String,
+    val incomingArtist: String,
+    val incomingDurationSeconds: Double,
+    val mode: AutomixTransitionMode,
+    val usedCapturedAudio: Boolean,
+    val transitionBeats: Int,
+    val transitionBars: Int,
+    val transitionDurationSeconds: Double,
+    val outgoingEstimatedBpm: Double,
+    val incomingEstimatedBpm: Double,
+    val incomingMatchedBpm: Double,
+    val incomingTimeStretchRate: Double,
+    val outgoingCueCandidateSeconds: Double,
+    val outgoingCueSnappedSeconds: Double,
+    val outgoingTransitionStartSeconds: Double,
+    val outgoingCueSource: AutomixCueSource,
+    val incomingCueCandidateSeconds: Double,
+    val incomingCueSnappedSeconds: Double,
+    val incomingTransitionStartSeconds: Double,
+    val incomingCueSource: AutomixCueSource,
+    val incomingCueBar: Float,
+    val cueSensitivity: Double,
+    val outgoingFillLevel: Float,
+    val outgoingTempoCandidates: List<AutomixTempoCandidate>,
+    val incomingTempoCandidates: List<AutomixTempoCandidate>,
+    val vocalHandoff: AutomixVocalHandoffPlan,
+    val incomingVocalReveal: AutomixVocalRevealPlan,
+    val cueSynchronousVocalEntry: AutomixCueSynchronousVocalPlan,
+    val tempoMap: AutomixTempoMap,
+    val outgoingDrumQa: AutomixDrumGridQa,
+    val incomingDrumQa: AutomixDrumGridQa,
+    val loudnessCurveDb: List<Float>,
+    val qaPassed: Boolean,
+    val fallbackReason: String? = null,
+    val analyzedAtEpochMs: Long = 0L,
+)
+
+data class AutomixLiveState(
+    val isActive: Boolean = false,
+    val outgoingSong: SongItem? = null,
+    val incomingSong: SongItem? = null,
+    val progress: Float = 0f,
+    val currentBar: Float = 0f,
+    val totalBars: Int = AutomixEngine.DEFAULT_TRANSITION_BARS,
+    val phase: AutomixTransitionPhase = AutomixTransitionPhase.IDLE,
+    val analysisStatus: AutomixAnalysisStatus = AutomixAnalysisStatus.IDLE,
+    val currentPlaybackRate: Float = 1f,
+    val bandGains: AutomixBandGains = AutomixBandGains(),
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val report: AutomixAnalysisReport? = null,
+)

@@ -57,6 +57,7 @@ import com.metrolist.innertubex.extraction.generateClientPlaybackNonce
 import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
 import com.metrolist.innertubex.sabr.ExperimentalSabrApi
 import com.metrolist.innertubex.sabr.findSabrProtocolException
+import com.metrolist.shared.automix.AutomixBandGains
 import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
 import com.metrolist.shared.deviceconnect.DeviceConnectControllerClock
 import com.metrolist.shared.equalizer.AudioSpectrumMeter
@@ -416,6 +417,7 @@ class ExoPlaybackPlayer(
             .build()
     private val silenceSupport = mutableMapOf<ExoPlayer, SilenceSkippingSupport>()
     private val normalizationProcessors = WeakHashMap<ExoPlayer, NormalizationAudioProcessor>()
+    private val automixProcessors = WeakHashMap<ExoPlayer, AutomixAudioProcessor>()
     private val audioTrackConfigurations = WeakHashMap<ExoPlayer, AudioTrackConfig>()
     private val playerInstanceIds = WeakHashMap<Player, Long>()
     private val pendingVolumeLogs = mutableMapOf<Player, Job>()
@@ -449,12 +451,14 @@ class ExoPlaybackPlayer(
         audioSessionId: Int = sharedAudioSessionId,
     ): ExoPlayer {
         val normalization = NormalizationAudioProcessor { it.normalizationGain().coerceAtLeast(1f) }
+        val automix = AutomixAudioProcessor()
         lateinit var createdPlayer: ExoPlayer
         var routeObserved = false
         val silence =
             SilenceSkippingSupport(
                 context,
                 normalization,
+                automix,
                 onAudioOutputEvent = { event, details ->
                     scope.launch {
                         recordPlaybackState(
@@ -501,6 +505,7 @@ class ExoPlaybackPlayer(
                         Player.REPEAT_MODE_OFF
                     }
                 normalizationProcessors[this] = normalization
+                automixProcessors[this] = automix
                 silenceSupport[this] = silence
                 silence.attach(this)
                 val player = this
@@ -1140,7 +1145,7 @@ class ExoPlaybackPlayer(
             snapshotFlow {
                 Triple(
                     EqualizerProfiles.configuration,
-                    Settings.shared.skipSilence to Settings.shared.crossfadeEnabled,
+                    Settings.shared.skipSilence to (Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled),
                     Settings.shared.audioNormalization to Settings.shared.loudnessLevel,
                 )
             }.combine(AudioSpectrumMeter.hasConsumers) { _, _ -> Unit }
@@ -1179,7 +1184,16 @@ class ExoPlaybackPlayer(
                     _playbackSpeed,
                 ) { playing, wantsPlayback, state, visible, speed ->
                     Triple(shouldSamplePlaybackProgress(playing, wantsPlayback, state), visible, speed)
-                }.combine(snapshotFlow { Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration }) { playback, crossfade ->
+                }.combine(
+                    snapshotFlow {
+                        (Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled) to
+                            if (Settings.shared.automixEnabled) {
+                                (Settings.shared.automixTransitionBars * 2.5f).coerceIn(8f, 28f)
+                            } else {
+                                Settings.shared.crossfadeDuration
+                            }
+                    },
+                ) { playback, crossfade ->
                     playback to crossfade
                 }.combine(sleepingForOffloadState) { state, sleeping ->
                     state to sleeping
@@ -2007,7 +2021,7 @@ class ExoPlaybackPlayer(
             if (startPaused && positionMs == 0L && !resource.hasVideo && !resource.isLive &&
                 currentResource?.hasVideo == false && currentResource?.isLive == false &&
                 (
-                    !Settings.shared.crossfadeEnabled ||
+                    !(Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled) ||
                         (Settings.shared.crossfadeGapless && songsShareAlbum(queue.currentSong(), queue.peekNext()))
                 )
             ) {
@@ -2068,7 +2082,11 @@ class ExoPlaybackPlayer(
                         },
                 )
             normalizationProcessors[candidate]?.resource = resource
-            if (startPaused && Settings.shared.crossfadeEnabled) {
+            automixProcessors[candidate]?.let { processor ->
+                processor.durationSeconds = (resource.durationSeconds ?: playbackSong.duration ?: 0L).toDouble()
+                processor.songId = queueSongId
+            }
+            if (startPaused && (Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled)) {
                 silenceSupport.getValue(candidate).playoutTracker.waitingForStart = true
             }
             var candidateAudioSource: SeekableMediaSource? = null
@@ -2337,7 +2355,7 @@ class ExoPlaybackPlayer(
                     skipSilence = Settings.shared.skipSilence,
                     speed = parameters.speed,
                     pitch = parameters.pitch,
-                    crossfade = Settings.shared.crossfadeEnabled,
+                    crossfade = Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled,
                     meterActive = AudioSpectrumMeter.hasConsumers.value,
                     audioResourceAvailable = resource != null,
                     outputFailed = offloadFailed,
@@ -2397,9 +2415,78 @@ class ExoPlaybackPlayer(
         applyPlaybackGains()
     }
 
+    override fun setAutomixStage(
+        bandGains: AutomixBandGains,
+        beatDelaySeconds: Double,
+        incomingRate: Float,
+    ) {
+        val tail = fadingOut
+        val outgoing = tail?.player ?: exo
+        val incoming = if (tail != null) exo else nextPlayer
+        val needsGainSync = transitionGain != 1f || nextTransitionGain != 1f
+        transitionGain = 1f
+        nextTransitionGain = 1f
+        silenceSupport[outgoing]?.playoutTracker?.fade = null
+        incoming?.let { silenceSupport[it]?.playoutTracker?.fade = null }
+        if (needsGainSync) {
+            applyPlayerGain(exo, currentResource, transitionGain)
+            nextPlayer?.let { applyPlayerGain(it, nextResource, nextTransitionGain) }
+        }
+        automixProcessors[outgoing]?.stageParams =
+            AutomixAudioProcessor.StageParams(
+                active = true,
+                lowGain = bandGains.outgoingLow,
+                midGain = bandGains.outgoingMid,
+                highGain = bandGains.outgoingHigh,
+                loudnessGain = bandGains.loudnessGain,
+                echoSend = bandGains.echoSend,
+                beatDelaySeconds = beatDelaySeconds,
+            )
+        if (incoming != null) {
+            automixProcessors[incoming]?.stageParams =
+                AutomixAudioProcessor.StageParams(
+                    active = true,
+                    lowGain = bandGains.incomingLow,
+                    midGain = bandGains.incomingMid,
+                    highGain = bandGains.incomingHigh,
+                    loudnessGain = bandGains.loudnessGain,
+                    echoSend = 0f,
+                    beatDelaySeconds = beatDelaySeconds,
+                )
+            val targetSpeed = (_playbackSpeed.value * incomingRate.coerceIn(0.82f, 1.18f)).coerceIn(0.5f, 2.0f)
+            val currentParams = incoming.playbackParameters
+            if (abs(currentParams.speed - targetSpeed) > 0.008f) {
+                incoming.playbackParameters = PlaybackParameters(targetSpeed, currentParams.pitch)
+            }
+        }
+    }
+
+    override fun clearAutomixStage() {
+        automixProcessors.values.forEach { it.stageParams = AutomixAudioProcessor.StageParams() }
+        val userSpeed = _playbackSpeed.value
+        nextPlayer?.let { candidate ->
+            val params = candidate.playbackParameters
+            if (abs(params.speed - userSpeed) > 0.005f) {
+                candidate.playbackParameters = PlaybackParameters(userSpeed, params.pitch)
+            }
+        }
+        val exoParams = exo.playbackParameters
+        if (abs(exoParams.speed - userSpeed) > 0.005f) {
+            exo.playbackParameters = PlaybackParameters(userSpeed, exoParams.pitch)
+        }
+    }
+
+    override fun flushAutomixProfiles() {
+        automixProcessors.values.forEach { it.flushProfile() }
+    }
+
     private fun applyPlaybackGains() {
         normalizationProcessors[exo]?.let {
             it.resource = currentResource
+        }
+        automixProcessors[exo]?.let { processor ->
+            processor.durationSeconds = (currentResource?.durationSeconds ?: currentSongValue?.duration ?: 0L).toDouble()
+            processor.songId = currentSongValue?.id
         }
         nextPlayer?.let { player ->
             normalizationProcessors[player]?.let {

@@ -1,0 +1,146 @@
+/*
+ * Metrolist Project (C) 2026
+ * Licensed under GPL-3.0 | See git history for contributors
+ */
+
+package com.metrolist.shared.automix
+
+import com.metrolist.shared.model.SongItem
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Shared in-memory store holding compact captured acoustic profiles (bounded LRU),
+ * the latest pair [AutomixAnalysisReport], and live transition telemetry for UI.
+ */
+object AutomixAnalysisStore {
+    private const val MAX_CACHED_PROFILES = 64
+
+    private val profileLock = Any()
+    private val profiles = LinkedHashMap<String, AutomixTrackProfile>(16, 0.75f, true)
+
+    private val mutableLatestReport = MutableStateFlow<AutomixAnalysisReport?>(null)
+    val latestReport: StateFlow<AutomixAnalysisReport?> = mutableLatestReport.asStateFlow()
+
+    private val mutableAnalysisStatus = MutableStateFlow(AutomixAnalysisStatus.IDLE)
+    val analysisStatus: StateFlow<AutomixAnalysisStatus> = mutableAnalysisStatus.asStateFlow()
+
+    private val mutableLiveState = MutableStateFlow(AutomixLiveState())
+    val liveState: StateFlow<AutomixLiveState> = mutableLiveState.asStateFlow()
+
+    fun saveProfile(profile: AutomixTrackProfile) {
+        if (!profile.hasCapturedAudio) return
+        synchronized(profileLock) {
+            profiles[profile.songId] = profile
+            while (profiles.size > MAX_CACHED_PROFILES) {
+                val oldestKey = profiles.entries.firstOrNull()?.key ?: break
+                profiles.remove(oldestKey)
+            }
+        }
+    }
+
+    fun getProfile(songId: String): AutomixTrackProfile? =
+        synchronized(profileLock) {
+            profiles[songId]
+        }
+
+    fun updateStatus(status: AutomixAnalysisStatus) {
+        mutableAnalysisStatus.value = status
+        mutableLiveState.value = mutableLiveState.value.copy(analysisStatus = status)
+    }
+
+    fun publishReport(report: AutomixAnalysisReport) {
+        mutableLatestReport.value = report
+        mutableAnalysisStatus.value =
+            if (report.qaPassed) AutomixAnalysisStatus.READY else AutomixAnalysisStatus.FALLBACK
+        mutableLiveState.value =
+            mutableLiveState.value.copy(
+                report = report,
+                analysisStatus = mutableAnalysisStatus.value,
+                totalBars = report.transitionBars,
+            )
+    }
+
+    fun startTransition(
+        outgoingSong: SongItem?,
+        incomingSong: SongItem,
+        report: AutomixAnalysisReport,
+        positionMs: Long,
+        durationMs: Long,
+    ) {
+        mutableLatestReport.value = report
+        mutableLiveState.value =
+            AutomixLiveState(
+                isActive = true,
+                outgoingSong = outgoingSong,
+                incomingSong = incomingSong,
+                progress = 0f,
+                currentBar = 0f,
+                totalBars = report.transitionBars,
+                phase = if (report.qaPassed) AutomixTransitionPhase.PRE_BLEND else AutomixTransitionPhase.FALLBACK,
+                analysisStatus = if (report.qaPassed) AutomixAnalysisStatus.READY else AutomixAnalysisStatus.FALLBACK,
+                currentPlaybackRate = report.tempoMap.initialPlaybackRate.toFloat(),
+                bandGains = AutomixBandGains(),
+                positionMs = positionMs.coerceAtLeast(0L),
+                durationMs = durationMs.coerceAtLeast(0L),
+                report = report,
+            )
+    }
+
+    fun updateTransition(
+        progress: Float,
+        currentBar: Float,
+        phase: AutomixTransitionPhase,
+        playbackRate: Float,
+        bandGains: AutomixBandGains,
+        positionMs: Long,
+        durationMs: Long,
+    ) {
+        val current = mutableLiveState.value
+        if (!current.isActive) return
+        mutableLiveState.value =
+            current.copy(
+                progress = progress.coerceIn(0f, 1f),
+                currentBar = currentBar.coerceIn(0f, current.totalBars.toFloat()),
+                phase = phase,
+                currentPlaybackRate = playbackRate,
+                bandGains = bandGains,
+                positionMs = positionMs.coerceAtLeast(current.positionMs),
+                durationMs = durationMs.takeIf { it > 0L } ?: current.durationMs,
+            )
+    }
+
+    fun finishTransition() {
+        val current = mutableLiveState.value
+        mutableLiveState.value =
+            current.copy(
+                isActive = false,
+                progress = 1f,
+                currentBar = current.totalBars.toFloat(),
+                phase = AutomixTransitionPhase.COMPLETED,
+                currentPlaybackRate = 1f,
+            )
+    }
+
+    fun cancelTransition() {
+        val current = mutableLiveState.value
+        mutableLiveState.value =
+            current.copy(
+                isActive = false,
+                progress = 0f,
+                currentBar = 0f,
+                phase = AutomixTransitionPhase.IDLE,
+                currentPlaybackRate = 1f,
+            )
+    }
+
+    fun clearProfiles() {
+        synchronized(profileLock) {
+            profiles.clear()
+        }
+        mutableLatestReport.value = null
+        mutableAnalysisStatus.value = AutomixAnalysisStatus.IDLE
+        mutableLiveState.value = AutomixLiveState()
+    }
+}

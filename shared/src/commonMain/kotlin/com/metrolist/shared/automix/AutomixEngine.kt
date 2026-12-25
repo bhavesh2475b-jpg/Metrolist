@@ -1,0 +1,1141 @@
+/*
+ * Metrolist Project (C) 2026
+ * Licensed under GPL-3.0 | See git history for contributors
+ */
+
+package com.metrolist.shared.automix
+
+import com.metrolist.shared.model.SongItem
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Pure Kotlin DSP port of the core transition algorithms from
+ * VertexSelection/automix-engine (32-beat phrase alignment, autocorrelation tempo pairing,
+ * vocal-gap detection, cue-synchronous or two-stage vocal reveal, 6.48s smoothstep tempo
+ * release, outgoing fill floor, frequency staging, loudness smoothing, and drum-grid QA).
+ */
+object AutomixEngine {
+    const val ANALYSIS_SAMPLE_RATE = 22_050
+    const val ONSET_HOP_LENGTH = 512
+    const val PULSES_PER_BAR = 4
+    const val DEFAULT_TRANSITION_BARS = 8
+    const val TRANSITION_PULSES = DEFAULT_TRANSITION_BARS * PULSES_PER_BAR
+    const val DEFAULT_TEMPO_RELEASE_SECONDS = 6.48
+    const val RELEASE_CONTROL_POINTS = 16
+    const val DEFAULT_CUE_SENSITIVITY = 0.6
+
+    const val MIN_TEMPO_BPM = 70.0
+    const val MAX_TEMPO_BPM = 135.0
+    const val TEMPO_CENTRALITY_BPM = 100.0
+    const val TEMPO_COMPATIBILITY_WEIGHT = 2.5
+    const val TEMPO_CENTRALITY_WEIGHT = 0.12
+
+    const val VOCAL_LINE_FRAME_SECONDS = 0.05
+    const val VOCAL_LINE_MIN_GAP_SECONDS = 0.04
+    const val VOCAL_LINE_MIN_ACTIVE_SECONDS = 0.75
+    const val VOCAL_LINE_LOOKAHEAD_SECONDS = 30.0
+    const val VOCAL_LINE_MAX_WAIT_AFTER_RELEASE_SECONDS = 1.5
+    const val VOCAL_REVEAL_MIN_LEAD_SECONDS = 0.55
+    const val VOCAL_REVEAL_MAX_LEAD_SECONDS = 1.60
+    const val VOCAL_REVEAL_MIN_TAIL_SECONDS = 0.45
+    const val VOCAL_REVEAL_MAX_TAIL_SECONDS = 0.80
+    const val VOCAL_REVEAL_LINE_GAIN_MIN = 0.32
+    const val VOCAL_REVEAL_LINE_GAIN_MAX = 0.52
+
+    const val CUE_VOCAL_MAX_ONSET_DISTANCE_SECONDS = 0.40
+    const val CUE_VOCAL_MIN_QUIET_SECONDS = 0.25
+    const val CUE_VOCAL_MIN_ACTIVE_SECONDS = 0.60
+    const val CUE_VOCAL_MIN_RISE_DB = 10.0
+    const val CUE_VOCAL_MIN_TRANSITION_FRACTION = 0.45
+    const val CUE_VOCAL_MIN_PLAYBACK_RATE = 0.82
+    const val CUE_VOCAL_MAX_PLAYBACK_RATE = 1.18
+    const val CUE_VOCAL_FADE_LEAD_SECONDS = 0.06
+    const val CUE_VOCAL_FADE_TAIL_SECONDS = 0.04
+
+    const val OUTGOING_FILL_TARGET_DB_BELOW_INCOMING = 6.0
+    const val OUTGOING_FILL_MIN_GAIN = 0.28f
+    const val OUTGOING_FILL_MAX_GAIN = 0.65f
+    const val DRUM_QA_P90_PULSE_FRACTION = 0.32
+
+    fun smoothRamp(
+        position: Float,
+        start: Float,
+        end: Float,
+        low: Float,
+        high: Float,
+    ): Float {
+        if (end <= start) return if (position < end) low else high
+        val x = ((position - start) / (end - start)).coerceIn(0f, 1f)
+        val eased = x * x * (3f - 2f * x)
+        return low + (high - low) * eased
+    }
+
+    fun fadeIn(
+        position: Float,
+        start: Float,
+        end: Float,
+    ): Float {
+        val x = smoothRamp(position, start, end, 0f, 1f)
+        return sin(0.5 * PI * x).toFloat().coerceIn(0f, 1f)
+    }
+
+    fun fadeOut(
+        position: Float,
+        start: Float,
+        end: Float,
+    ): Float {
+        val x = smoothRamp(position, start, end, 0f, 1f)
+        return cos(0.5 * PI * x).toFloat().coerceIn(0f, 1f)
+    }
+
+    /** Normalized autocorrelation peaks in [MIN_TEMPO_BPM, MAX_TEMPO_BPM]. */
+    fun tempoCandidatesFromOnset(
+        onset: FloatArray,
+        sampleRate: Int,
+        hopLength: Int,
+    ): List<AutomixTempoCandidate> {
+        if (onset.size < 8 || sampleRate <= 0 || hopLength <= 0) {
+            return listOf(AutomixTempoCandidate(bpm = TEMPO_CENTRALITY_BPM, strength = 1.0))
+        }
+        val frameRate = sampleRate.toDouble() / hopLength.toDouble()
+        val minLag = max(1, floor(frameRate * 60.0 / MAX_TEMPO_BPM).toInt())
+        val maxLag = min(onset.size - 1, ceil(frameRate * 60.0 / MIN_TEMPO_BPM).toInt())
+        if (maxLag <= minLag) {
+            return listOf(AutomixTempoCandidate(bpm = TEMPO_CENTRALITY_BPM, strength = 1.0))
+        }
+
+        val mean = onset.average()
+        val centered = DoubleArray(onset.size) { onset[it] - mean }
+        val scores = DoubleArray(maxLag - minLag + 1)
+        for (lag in minLag..maxLag) {
+            var acc = 0.0
+            val count = centered.size - lag
+            for (i in 0 until count) {
+                acc += centered[i] * centered[i + lag]
+            }
+            scores[lag - minLag] = if (count > 0) max(0.0, acc / count) else 0.0
+        }
+
+        val peaks = mutableListOf<Pair<Double, Double>>()
+        for (idx in 1 until scores.size - 1) {
+            if (scores[idx] > scores[idx - 1] && scores[idx] >= scores[idx + 1] && scores[idx] > 0.0) {
+                val lag = minLag + idx
+                val bpm = (frameRate * 60.0 / lag).coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+                peaks += bpm to scores[idx]
+            }
+        }
+        if (peaks.isEmpty()) {
+            var bestIdx = 0
+            for (idx in 1 until scores.size) {
+                if (scores[idx] > scores[bestIdx]) bestIdx = idx
+            }
+            val bpm = (frameRate * 60.0 / (minLag + bestIdx)).coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+            peaks += bpm to max(scores[bestIdx], 1e-6)
+        }
+
+        val top = peaks.sortedByDescending { it.second }.take(8)
+        val maxScore = top.maxOfOrNull { it.second }?.takeIf { it > 0.0 } ?: 1.0
+        return top.map { (bpm, score) -> AutomixTempoCandidate(bpm = bpm, strength = score / maxScore) }
+    }
+
+    /** Exact automix-engine pair scoring balancing strength, tempo compatibility, and 100 BPM centrality. */
+    fun selectTempoPair(
+        outgoingCandidates: List<AutomixTempoCandidate>,
+        incomingCandidates: List<AutomixTempoCandidate>,
+    ): Pair<Double, Double> {
+        val outList = outgoingCandidates.ifEmpty { listOf(AutomixTempoCandidate(TEMPO_CENTRALITY_BPM, 1.0)) }
+        val inList = incomingCandidates.ifEmpty { listOf(AutomixTempoCandidate(TEMPO_CENTRALITY_BPM, 1.0)) }
+        var bestScore = Double.NEGATIVE_INFINITY
+        var bestPair = outList.first().bpm to inList.first().bpm
+        for (out in outList) {
+            for (inc in inList) {
+                val compatibility = abs(ln(out.bpm / inc.bpm))
+                val centrality = abs(ln(out.bpm / TEMPO_CENTRALITY_BPM)) + abs(ln(inc.bpm / TEMPO_CENTRALITY_BPM))
+                val score =
+                    out.strength + inc.strength -
+                        TEMPO_COMPATIBILITY_WEIGHT * compatibility -
+                        TEMPO_CENTRALITY_WEIGHT * centrality
+                if (score > bestScore) {
+                    bestScore = score
+                    bestPair = out.bpm to inc.bpm
+                }
+            }
+        }
+        return bestPair
+    }
+
+    /** Build a beat grid synced to local onset strength peaks at the selected tempo. */
+    fun trackBeats(
+        onset: FloatArray,
+        sampleRate: Int,
+        hopLength: Int,
+        tempoBpm: Double,
+        durationSeconds: Double,
+    ): AutomixBeatAnalysis {
+        val safeBpm = tempoBpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+        val beatPeriod = 60.0 / safeBpm
+        val safeDuration = durationSeconds.coerceAtLeast(beatPeriod * 2)
+        if (onset.size < 4 || sampleRate <= 0 || hopLength <= 0) {
+            val grid = buildUniformBeats(0.0, safeDuration, beatPeriod)
+            return AutomixBeatAnalysis(safeBpm, listOf(AutomixTempoCandidate(safeBpm, 1.0)), grid, safeDuration)
+        }
+        val frameSeconds = hopLength.toDouble() / sampleRate.toDouble()
+        val periodFrames = max(1, (beatPeriod / frameSeconds).roundToInt())
+        val phaseCount = min(periodFrames, onset.size)
+        var bestPhase = 0
+        var bestEnergy = Double.NEGATIVE_INFINITY
+        for (phase in 0 until phaseCount) {
+            var energy = 0.0
+            var idx = phase
+            var count = 0
+            while (idx < onset.size) {
+                energy += onset[idx]
+                idx += periodFrames
+                count++
+            }
+            val avg = if (count > 0) energy / count else 0.0
+            if (avg > bestEnergy) {
+                bestEnergy = avg
+                bestPhase = phase
+            }
+        }
+
+        val beats = mutableListOf<Double>()
+        val searchRadius = max(1, (periodFrames * 0.14).roundToInt())
+        var cursor = bestPhase * frameSeconds
+        while (cursor <= safeDuration) {
+            val centerFrame = (cursor / frameSeconds).roundToInt().coerceIn(0, onset.lastIndex)
+            val lo = max(0, centerFrame - searchRadius)
+            val hi = min(onset.lastIndex, centerFrame + searchRadius)
+            var peakFrame = centerFrame
+            var peakVal = onset[centerFrame]
+            for (f in lo..hi) {
+                if (onset[f] > peakVal) {
+                    peakVal = onset[f]
+                    peakFrame = f
+                }
+            }
+            val snappedTime = (peakFrame * frameSeconds).coerceIn(0.0, safeDuration)
+            if (beats.isEmpty() || snappedTime - beats.last() >= beatPeriod * 0.55) {
+                beats += snappedTime
+            }
+            cursor += beatPeriod
+        }
+        if (beats.size < 4) {
+            beats.clear()
+            beats.addAll(buildUniformBeats(0.0, safeDuration, beatPeriod))
+        }
+        return AutomixBeatAnalysis(
+            tempoBpm = safeBpm,
+            tempoCandidates = tempoCandidatesFromOnset(onset, sampleRate, hopLength),
+            beatTimesSeconds = beats,
+            durationSeconds = safeDuration,
+        )
+    }
+
+    /** Lightweight structural energy novelty detector used on-device instead of offline CUE-DETR. */
+    fun detectStructuralCueCandidates(
+        fullRmsDb: FloatArray,
+        lowBandDb: FloatArray,
+        frameSeconds: Double,
+        sensitivity: Double = DEFAULT_CUE_SENSITIVITY,
+    ): List<Double> {
+        val count = min(fullRmsDb.size, lowBandDb.size)
+        if (count < 16 || frameSeconds <= 0.0) return emptyList()
+        val window = max(4, (2.0 / frameSeconds).roundToInt())
+        val novelty = DoubleArray(count)
+        for (i in window until count - window) {
+            var before = 0.0
+            var after = 0.0
+            for (k in 1..window) {
+                before += fullRmsDb[i - k] * 0.65 + lowBandDb[i - k] * 0.35
+                after += fullRmsDb[i + k] * 0.65 + lowBandDb[i + k] * 0.35
+            }
+            novelty[i] = abs((after - before) / window)
+        }
+        val maxNovelty = novelty.maxOrNull() ?: return emptyList()
+        if (maxNovelty <= 1e-4) return emptyList()
+        val threshold = maxNovelty * (1.0 - sensitivity.coerceIn(0.15, 0.95) * 0.72)
+        val minSpacing = max(4, (4.0 / frameSeconds).roundToInt())
+        val candidates = mutableListOf<Double>()
+        var lastPeak = -minSpacing
+        for (i in 1 until count - 1) {
+            if (novelty[i] >= threshold && novelty[i] > novelty[i - 1] && novelty[i] >= novelty[i + 1] && i - lastPeak >= minSpacing) {
+                candidates += i * frameSeconds
+                lastPeak = i
+            }
+        }
+        return candidates
+    }
+
+    /** Snap structural cue candidates to the beat grid following automix-engine window rules. */
+    fun chooseCue(
+        candidates: List<Double>,
+        analysis: AutomixBeatAnalysis,
+        outgoing: Boolean,
+        transitionBeats: Int = TRANSITION_PULSES,
+    ): CueSelection {
+        val beats = analysis.beatTimesSeconds
+        if (beats.isEmpty()) {
+            val fallback = if (outgoing) analysis.durationSeconds * 0.9 else min(analysis.durationSeconds * 0.15, 16.0)
+            return CueSelection(fallback, fallback, 0, AutomixCueSource.BEAT_GRID_FALLBACK)
+        }
+        val beatPeriod = 60.0 / analysis.tempoBpm.coerceAtLeast(1.0)
+        val requiredBeats = min(transitionBeats, max(4, beats.size - 1))
+        val valid = mutableListOf<Triple<Double, Int, Double>>()
+        for (candidate in candidates) {
+            if (candidate < 0.0 || candidate > analysis.durationSeconds) continue
+            val beatIndex = nearestIndex(beats, candidate)
+            val snapDistance = abs(beats[beatIndex] - candidate)
+            if (snapDistance > 0.6 * beatPeriod || beatIndex < requiredBeats) continue
+            if (outgoing) {
+                if (candidate < 0.55 * analysis.durationSeconds || candidate > analysis.durationSeconds - 4.0) continue
+            } else {
+                if (candidate > min(0.35 * analysis.durationSeconds, 75.0)) continue
+            }
+            valid += Triple(candidate, beatIndex, snapDistance)
+        }
+        return if (valid.isNotEmpty()) {
+            val chosen =
+                if (outgoing) {
+                    valid.maxBy { it.first - 0.25 * it.third }
+                } else {
+                    valid.minBy { it.first + 0.25 * it.third }
+                }
+            CueSelection(chosen.first, beats[chosen.second], chosen.second, AutomixCueSource.STRUCTURAL_ENERGY)
+        } else {
+            val target =
+                if (outgoing) {
+                    0.9 * analysis.durationSeconds
+                } else {
+                    beats[min(requiredBeats, beats.lastIndex)]
+                }
+            val beatIndex = nearestIndex(beats, target).coerceAtLeast(min(requiredBeats, beats.lastIndex))
+            CueSelection(target, beats[beatIndex], beatIndex, AutomixCueSource.BEAT_GRID_FALLBACK)
+        }
+    }
+
+    data class CueSelection(
+        val candidateSeconds: Double,
+        val snappedSeconds: Double,
+        val beatIndex: Int,
+        val source: AutomixCueSource,
+    )
+
+    /** Detect outgoing vocal phrase end so active lyrics are not faded mid-line. */
+    fun detectVocalHandoff(
+        vocalBandDb: FloatArray,
+        frameSeconds: Double,
+        transitionStartSeconds: Double,
+        transitionDurationSeconds: Double,
+        transitionBars: Int = DEFAULT_TRANSITION_BARS,
+    ): AutomixVocalHandoffPlan {
+        val safeDuration = transitionDurationSeconds.coerceAtLeast(1.0)
+        val safeFrame = frameSeconds.coerceAtLeast(0.01)
+        val startIdx = (transitionStartSeconds / safeFrame).roundToInt().coerceIn(0, max(0, vocalBandDb.lastIndex))
+        val endIdx = ((transitionStartSeconds + safeDuration) / safeFrame).roundToInt().coerceIn(startIdx + 1, max(startIdx + 1, vocalBandDb.size))
+        val segment = if (vocalBandDb.isNotEmpty() && endIdx <= vocalBandDb.size) {
+            vocalBandDb.copyOfRange(startIdx, endIdx)
+        } else {
+            FloatArray(16) { -48f }
+        }
+        val refDb = percentile(segment.map { it.toDouble() }, 75.0)
+        val quietThresholdDb = max(-42.0, refDb - 14.0)
+
+        val halfBarCount = max(2, transitionBars * 2)
+        val halfBarLevels = mutableListOf<Float>()
+        for (i in 0 until halfBarCount) {
+            val lo = (i * segment.size) / halfBarCount
+            val hi = max(lo + 1, ((i + 1) * segment.size) / halfBarCount).coerceAtMost(segment.size)
+            var powerSum = 0.0
+            for (k in lo until hi) {
+                val lin = 10.0.pow(segment[k] / 20.0)
+                powerSum += lin * lin
+            }
+            val rms = sqrt(powerSum / max(1, hi - lo))
+            halfBarLevels += (20.0 * log10(max(rms, 1e-9))).toFloat()
+        }
+
+        val rawActive = BooleanArray(segment.size) { segment[it] > quietThresholdDb }
+        val sustained = BooleanArray(segment.size)
+        for (i in segment.indices) {
+            var votes = 0
+            for (d in -1..1) {
+                val j = i + d
+                if (j in rawActive.indices && rawActive[j]) votes++
+            }
+            sustained[i] = votes >= 2
+        }
+        val lastActiveIdx = sustained.indexOfLast { it }
+        val lastActiveSeconds =
+            if (lastActiveIdx >= 0) {
+                min(safeDuration, (lastActiveIdx + 1) * safeFrame)
+            } else {
+                0.0
+            }
+        val phraseEndBar = (transitionBars * (lastActiveSeconds / safeDuration)).toFloat().coerceIn(0f, transitionBars.toFloat())
+        val fadeStart = min(transitionBars.toFloat(), phraseEndBar)
+        val fadeEnd = min(transitionBars.toFloat(), fadeStart + 0.5f)
+        return AutomixVocalHandoffPlan(
+            fadeStartBar = fadeStart,
+            fadeEndBar = fadeEnd,
+            phraseEndBar = phraseEndBar,
+            lastActiveSeconds = lastActiveSeconds,
+            quietThresholdDb = quietThresholdDb,
+            halfBarLevelsDb = halfBarLevels,
+        )
+    }
+
+    /** Find the next sustained incoming vocal onset after native-speed tempo release completes. */
+    fun detectNextVocalLineStart(
+        vocalBandDb: FloatArray,
+        frameSeconds: Double,
+        releaseEndSeconds: Double,
+    ): AutomixVocalRevealPlan {
+        val safeFrame = frameSeconds.coerceAtLeast(0.01)
+        val duration = vocalBandDb.size * safeFrame
+        val lookaheadEnd = min(duration, releaseEndSeconds + VOCAL_LINE_LOOKAHEAD_SECONDS)
+        if (vocalBandDb.isEmpty() || lookaheadEnd <= releaseEndSeconds) {
+            return planIncomingVocalReveal(releaseEndSeconds, releaseEndSeconds + 1.2, 0.0, false)
+        }
+        val startIdx = max(0, ((releaseEndSeconds - 3.0) / safeFrame).roundToInt()).coerceAtMost(vocalBandDb.lastIndex)
+        val endIdx = min(vocalBandDb.size, (lookaheadEnd / safeFrame).roundToInt())
+        val slice = vocalBandDb.copyOfRange(startIdx, max(startIdx + 1, endIdx))
+        val refDb = percentile(slice.map { it.toDouble() }, 75.0)
+        val quietThresholdDb = max(-42.0, refDb - 15.0)
+
+        val rawActive = BooleanArray(slice.size) { slice[it] > quietThresholdDb }
+        val active = BooleanArray(slice.size)
+        for (i in slice.indices) {
+            var votes = 0
+            for (d in -1..1) {
+                val j = i + d
+                if (j in rawActive.indices && rawActive[j]) votes++
+            }
+            active[i] = votes >= 2
+        }
+
+        val minGapFrames = max(1, ceil(VOCAL_LINE_MIN_GAP_SECONDS / safeFrame).toInt())
+        val minActiveFrames = max(2, ceil(VOCAL_LINE_MIN_ACTIVE_SECONDS / safeFrame).toInt())
+        val releaseIdx = ((releaseEndSeconds - startIdx * safeFrame) / safeFrame).roundToInt().coerceIn(1, max(1, active.lastIndex))
+
+        var chosenIdx: Int? = null
+        var precedingGap = 0.0
+        for (i in releaseIdx until max(releaseIdx, active.size - minActiveFrames)) {
+            if (!active[i] || active[i - 1]) continue
+            var gapStart = i - 1
+            while (gapStart >= 0 && !active[gapStart]) gapStart--
+            val gapFrames = i - gapStart - 1
+            var sustainedCount = 0
+            for (k in i until min(active.size, i + minActiveFrames)) {
+                if (active[k]) sustainedCount++
+            }
+            if (gapFrames >= minGapFrames && sustainedCount >= minActiveFrames - 1) {
+                chosenIdx = i
+                precedingGap = gapFrames * safeFrame
+                break
+            }
+        }
+
+        val primaryWait = chosenIdx?.let { (startIdx + it) * safeFrame - releaseEndSeconds } ?: Double.POSITIVE_INFINITY
+        var usedShortBreath = false
+        var lineStartSeconds =
+            if (chosenIdx != null) {
+                max(releaseEndSeconds, (startIdx + chosenIdx) * safeFrame)
+            } else {
+                releaseEndSeconds
+            }
+
+        if (primaryWait > VOCAL_LINE_MAX_WAIT_AFTER_RELEASE_SECONDS) {
+            val shortSustainFrames = max(2, ceil(0.25 / safeFrame).toInt())
+            val maxShortIdx = min(active.size - shortSustainFrames, releaseIdx + (VOCAL_LINE_MAX_WAIT_AFTER_RELEASE_SECONDS / safeFrame).roundToInt())
+            for (i in releaseIdx until maxShortIdx) {
+                if (!active[i] || active[i - 1]) continue
+                var gapStart = i - 1
+                while (gapStart >= 0 && !active[gapStart]) gapStart--
+                val gapFrames = i - gapStart - 1
+                var sustainedCount = 0
+                for (k in i until min(active.size, i + shortSustainFrames)) {
+                    if (active[k]) sustainedCount++
+                }
+                if (gapFrames >= 1 && sustainedCount >= shortSustainFrames - 1) {
+                    lineStartSeconds = max(releaseEndSeconds, (startIdx + i) * safeFrame)
+                    precedingGap = gapFrames * safeFrame
+                    usedShortBreath = true
+                    break
+                }
+            }
+        }
+        return planIncomingVocalReveal(releaseEndSeconds, lineStartSeconds, precedingGap, usedShortBreath)
+    }
+
+    fun planIncomingVocalReveal(
+        releaseEndSeconds: Double,
+        lineStartSeconds: Double,
+        precedingQuietGapSeconds: Double = 0.0,
+        usedShortBreathPass: Boolean = false,
+    ): AutomixVocalRevealPlan {
+        val wait = max(0.0, lineStartSeconds - releaseEndSeconds)
+        val desiredLead = (VOCAL_REVEAL_MIN_LEAD_SECONDS + 0.65 * wait).coerceIn(VOCAL_REVEAL_MIN_LEAD_SECONDS, VOCAL_REVEAL_MAX_LEAD_SECONDS)
+        val lead = min(wait, desiredLead)
+        val fadeStart = max(releaseEndSeconds, lineStartSeconds - lead)
+        val leadFraction = min(1.0, lead / VOCAL_REVEAL_MAX_LEAD_SECONDS)
+        val lineGain =
+            (VOCAL_REVEAL_LINE_GAIN_MIN + (VOCAL_REVEAL_LINE_GAIN_MAX - VOCAL_REVEAL_LINE_GAIN_MIN) * leadFraction).toFloat()
+        val tail = (VOCAL_REVEAL_MIN_TAIL_SECONDS + 0.25 * wait).coerceIn(VOCAL_REVEAL_MIN_TAIL_SECONDS, VOCAL_REVEAL_MAX_TAIL_SECONDS)
+        return AutomixVocalRevealPlan(
+            fadeStartSeconds = fadeStart,
+            lineStartSeconds = lineStartSeconds,
+            fadeEndSeconds = lineStartSeconds + tail,
+            fadeLeadSeconds = lead,
+            fadeTailSeconds = tail,
+            lineGain = lineGain,
+            waitAfterReleaseSeconds = wait,
+            precedingQuietGapSeconds = precedingQuietGapSeconds,
+            usedShortBreathPass = usedShortBreathPass,
+        )
+    }
+
+    /** Check whether a mid/late structural cue can hand vocals over before native-speed release finishes. */
+    fun planCueSynchronousVocalEntry(
+        incomingVocalDb: FloatArray,
+        outgoingVocalDb: FloatArray,
+        frameSeconds: Double,
+        incomingCueSeconds: Double,
+        incomingTransitionStartSeconds: Double,
+        incomingTransitionEndSeconds: Double,
+        outgoingCueSeconds: Double,
+        outgoingQuietThresholdDb: Double,
+        playbackRate: Double,
+    ): AutomixCueSynchronousVocalPlan {
+        val safeFrame = frameSeconds.coerceAtLeast(0.01)
+
+        fun avgDb(
+            arr: FloatArray,
+            startSec: Double,
+            endSec: Double,
+        ): Double {
+            if (arr.isEmpty()) return -60.0
+            val lo = (startSec / safeFrame).roundToInt().coerceIn(0, arr.lastIndex)
+            val hi = (endSec / safeFrame).roundToInt().coerceIn(lo + 1, arr.size)
+            var sumPower = 0.0
+            for (i in lo until hi) {
+                val lin = 10.0.pow(arr[i] / 20.0)
+                sumPower += lin * lin
+            }
+            return 20.0 * log10(max(sqrt(sumPower / max(1, hi - lo)), 1e-9))
+        }
+
+        val preDb = avgDb(incomingVocalDb, incomingCueSeconds - 0.9, incomingCueSeconds - 0.35)
+        val postDb = avgDb(incomingVocalDb, incomingCueSeconds, incomingCueSeconds + 0.8)
+        val vocalRiseDb = postDb - preDb
+        val outgoingPostCueDb = avgDb(outgoingVocalDb, outgoingCueSeconds, outgoingCueSeconds + 0.5)
+        val transitionDuration = max(1e-6, incomingTransitionEndSeconds - incomingTransitionStartSeconds)
+        val cueFraction = (incomingCueSeconds - incomingTransitionStartSeconds) / transitionDuration
+
+        val onsetSeconds = incomingCueSeconds
+        val enabled =
+            incomingVocalDb.isNotEmpty() &&
+                vocalRiseDb >= CUE_VOCAL_MIN_RISE_DB &&
+                outgoingPostCueDb <= outgoingQuietThresholdDb &&
+                cueFraction >= CUE_VOCAL_MIN_TRANSITION_FRACTION &&
+                playbackRate in CUE_VOCAL_MIN_PLAYBACK_RATE..CUE_VOCAL_MAX_PLAYBACK_RATE
+
+        return AutomixCueSynchronousVocalPlan(
+            enabled = enabled,
+            cueSeconds = incomingCueSeconds,
+            onsetSeconds = onsetSeconds,
+            fadeStartSeconds = onsetSeconds - CUE_VOCAL_FADE_LEAD_SECONDS,
+            fadeEndSeconds = onsetSeconds + CUE_VOCAL_FADE_TAIL_SECONDS,
+            onsetDistanceFromCueSeconds = 0.0,
+            vocalRiseDb = vocalRiseDb,
+            outgoingPostCueVocalDb = outgoingPostCueDb,
+            outgoingQuietThresholdDb = outgoingQuietThresholdDb,
+            cueTransitionFraction = cueFraction,
+            playbackRate = playbackRate,
+        )
+    }
+
+    /** Build the 16-control-point smoothstep tempo release map returning to native 1.0x speed. */
+    fun buildTempoMap(
+        outgoingBpm: Double,
+        incomingBpm: Double,
+        transitionStartSeconds: Double,
+        cueTargetSeconds: Double,
+        releaseDurationSeconds: Double = DEFAULT_TEMPO_RELEASE_SECONDS,
+    ): AutomixTempoMap {
+        val safeOut = outgoingBpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+        val safeIn = incomingBpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+        val initialRate = (safeOut / safeIn).coerceIn(CUE_VOCAL_MIN_PLAYBACK_RATE, CUE_VOCAL_MAX_PLAYBACK_RATE)
+        val safeRelease = releaseDurationSeconds.coerceIn(1.0, 12.0)
+        val stepInterval = safeRelease / RELEASE_CONTROL_POINTS
+        var currentSource = 0.0
+        var currentTarget = 0.0
+        var previousRate = initialRate
+        val points = mutableListOf<AutomixTempoReleasePoint>()
+        for (step in 1..RELEASE_CONTROL_POINTS) {
+            val progress = step.toDouble() / RELEASE_CONTROL_POINTS
+            val eased = progress * progress * (3.0 - 2.0 * progress)
+            val rate = initialRate + (1.0 - initialRate) * eased
+            val segmentRate = 0.5 * (previousRate + rate)
+            currentSource += stepInterval * segmentRate
+            currentTarget += stepInterval
+            points +=
+                AutomixTempoReleasePoint(
+                    controlPoint = step,
+                    sourceSeconds = currentSource,
+                    targetSeconds = currentTarget,
+                    playbackRate = rate,
+                    segmentPlaybackRate = segmentRate,
+                    targetPulseBpm = safeIn * rate,
+                )
+            previousRate = rate
+        }
+        val monotonic =
+            when {
+                initialRate < 0.99 -> points.zipWithNext().all { (a, b) -> b.playbackRate >= a.playbackRate - 1e-6 }
+                initialRate > 1.01 -> points.zipWithNext().all { (a, b) -> b.playbackRate <= a.playbackRate + 1e-6 }
+                else -> true
+            }
+        return AutomixTempoMap(
+            initialPlaybackRate = initialRate,
+            matchedPulseIntervalSeconds = 60.0 / safeOut,
+            outgoingNativePulseIntervalSeconds = 60.0 / safeOut,
+            incomingNativePulseIntervalSeconds = 60.0 / safeIn,
+            transitionStartSeconds = transitionStartSeconds,
+            cueTargetSeconds = cueTargetSeconds,
+            releaseDurationSeconds = safeRelease,
+            releasePoints = points,
+            monotonic = monotonic,
+        )
+    }
+
+    /** Compute interpolated live incoming playback rate along the smoothstep release curve. */
+    fun playbackRateAtProgress(
+        tempoMap: AutomixTempoMap,
+        progress: Float,
+        enabled: Boolean,
+    ): Float {
+        if (!enabled) return 1f
+        val p = progress.coerceIn(0f, 1f)
+        // Lock tempo through the first 75% of the transition, then smoothly release to 1.0x.
+        if (p <= 0.75f) return tempoMap.initialPlaybackRate.toFloat()
+        val releaseProgress = ((p - 0.75f) / 0.25f).coerceIn(0f, 1f)
+        val eased = releaseProgress * releaseProgress * (3f - 2f * releaseProgress)
+        return (tempoMap.initialPlaybackRate + (1.0 - tempoMap.initialPlaybackRate) * eased).toFloat()
+    }
+
+    /** Evaluate drum attack alignment against the shared transition pulse grid. */
+    fun evaluateDrumGridQa(
+        onset: FloatArray,
+        sampleRate: Int,
+        hopLength: Int,
+        bpm: Double,
+        windowStartSeconds: Double,
+        transitionDurationSeconds: Double,
+        subdivision: Int = 2,
+    ): AutomixDrumGridQa {
+        val safeBpm = bpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+        val pulseSeconds = (60.0 / safeBpm) / subdivision.coerceAtLeast(1)
+        val thresholdMs = DRUM_QA_P90_PULSE_FRACTION * pulseSeconds * 1000.0
+        if (onset.size < 8 || sampleRate <= 0 || hopLength <= 0) {
+            return AutomixDrumGridQa(0, subdivision, safeBpm, 0.0, 0.0, 0.0, thresholdMs, passed = true)
+        }
+        val frameSeconds = hopLength.toDouble() / sampleRate.toDouble()
+        val startIdx = (windowStartSeconds / frameSeconds).roundToInt().coerceIn(0, onset.lastIndex)
+        val endIdx = ((windowStartSeconds + transitionDurationSeconds) / frameSeconds).roundToInt().coerceIn(startIdx + 1, onset.size)
+        val slice = onset.copyOfRange(startIdx, endIdx)
+        val floorVal = percentile(slice.map { it.toDouble() }, 65.0)
+        val peakTimes = mutableListOf<Double>()
+        var lastPeak = -4
+        for (i in 1 until slice.lastIndex) {
+            if (slice[i] >= floorVal && slice[i] > slice[i - 1] && slice[i] >= slice[i + 1] && i - lastPeak >= 3) {
+                peakTimes += i * frameSeconds
+                lastPeak = i
+            }
+        }
+        if (peakTimes.isEmpty()) {
+            return AutomixDrumGridQa(0, subdivision, safeBpm, 0.0, 0.0, 0.0, thresholdMs, passed = false)
+        }
+        val phaseErrorsMs =
+            peakTimes.map { t ->
+                val gridIndex = (t / pulseSeconds).roundToInt()
+                (t - gridIndex * pulseSeconds) * 1000.0
+            }
+        val absErrors = phaseErrorsMs.map(::abs)
+        val intervals = peakTimes.zipWithNext().map { (a, b) -> b - a }.filter { it in 0.08..2.0 }
+        val measuredBpm =
+            if (intervals.isNotEmpty()) {
+                (60.0 / median(intervals)).coerceIn(40.0, 220.0)
+            } else {
+                safeBpm
+            }
+        val p90 = percentile(absErrors, 90.0)
+        return AutomixDrumGridQa(
+            attackCount = peakTimes.size,
+            drumSubdivision = subdivision,
+            measuredPulseBpm = measuredBpm,
+            medianSignedPhaseMs = median(phaseErrorsMs),
+            medianAbsolutePhaseMs = median(absErrors),
+            p90AbsolutePhaseMs = p90,
+            thresholdMs = thresholdMs,
+            passed = p90 <= thresholdMs,
+        )
+    }
+
+    /** Compute smooth loudness correction curve in dB clamped to [-3, +5] dB with sin^2 edge tapers. */
+    fun computeLoudnessCurveDb(
+        outgoingFullDb: FloatArray,
+        incomingFullDb: FloatArray,
+        pointCount: Int = 16,
+    ): List<Float> {
+        val count = pointCount.coerceAtLeast(4)
+        val outRef = if (outgoingFullDb.isNotEmpty()) median(outgoingFullDb.takeLast(min(16, outgoingFullDb.size)).map { it.toDouble() }) else -14.0
+        val inRef = if (incomingFullDb.isNotEmpty()) median(incomingFullDb.take(min(16, incomingFullDb.size)).map { it.toDouble() }) else -14.0
+        val raw = DoubleArray(count) { i ->
+            val frac = i.toDouble() / (count - 1)
+            val targetDb = outRef + (inRef - outRef) * frac
+            val mixApproxDb = outRef * (1.0 - frac) + inRef * frac
+            (targetDb - mixApproxDb).coerceIn(-3.0, 5.0)
+        }
+        val smoothed = DoubleArray(count)
+        for (i in 0 until count) {
+            var wSum = 0.0
+            var vSum = 0.0
+            for (k in -2..2) {
+                val j = (i + k).coerceIn(0, count - 1)
+                val w = exp(-(k * k) / 4.0)
+                wSum += w
+                vSum += raw[j] * w
+            }
+            val edge = min(i, count - 1 - i).toDouble() / max(1.0, count * 0.15)
+            val taper = sin(0.5 * PI * edge.coerceIn(0.0, 1.0)).pow(2)
+            smoothed[i] = (vSum / wSum) * taper
+        }
+        return smoothed.map { it.toFloat() }
+    }
+
+    /**
+     * Evaluate the 8-bar (or configured-bar) stem/frequency-staged Automix arrangement
+     * directly from stem_transition.py's gain envelope design.
+     */
+    fun computeBandGains(
+        bar: Float,
+        totalBars: Int,
+        report: AutomixAnalysisReport,
+        vocalAware: Boolean,
+        frequencyStaging: Boolean,
+        outgoingFillEnabled: Boolean,
+        loudnessControlEnabled: Boolean,
+    ): AutomixBandGains {
+        val maxBar = totalBars.coerceAtLeast(2).toFloat()
+        val scale = maxBar / DEFAULT_TRANSITION_BARS.toFloat()
+        val b = (bar / scale).coerceIn(0f, DEFAULT_TRANSITION_BARS.toFloat())
+        val progress = (bar / maxBar).coerceIn(0f, 1f)
+
+        return when (report.mode) {
+            AutomixTransitionMode.SMOOTH_BLEND -> {
+                val angle = progress * (PI.toFloat() / 2f)
+                val outG = cos(angle).coerceIn(0f, 1f)
+                val inG = sin(angle).coerceIn(0f, 1f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = outG,
+                    outgoingMid = outG,
+                    outgoingHigh = outG,
+                    incomingFull = inG,
+                    incomingLow = inG,
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outG,
+                    incomingVocal = inG,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.PHRASE_CUT -> {
+                val cutPoint = 4.0f
+                val outG = fadeOut(b, cutPoint - 0.35f, cutPoint + 0.15f)
+                val inG = fadeIn(b, cutPoint - 0.15f, cutPoint + 0.1f)
+                AutomixBandGains(
+                    outgoingFull = outG,
+                    outgoingLow = fadeOut(b, cutPoint - 0.5f, cutPoint),
+                    outgoingMid = outG,
+                    outgoingHigh = outG,
+                    incomingFull = inG,
+                    incomingLow = fadeIn(b, cutPoint - 0.1f, cutPoint + 0.05f),
+                    incomingMid = inG,
+                    incomingHigh = inG,
+                    outgoingVocal = outG,
+                    incomingVocal = inG,
+                    echoSend = if (vocalAware) smoothRamp(b, cutPoint - 0.8f, cutPoint - 0.3f, 0f, 1f) * smoothRamp(b, cutPoint, cutPoint + 0.5f, 1f, 0f) else 0f,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+
+            AutomixTransitionMode.STEM_AWARE -> {
+                val cueBar = (report.incomingCueBar / scale).coerceIn(2.0f, 7.5f)
+                val incomingBedEnd = min(7.5f, cueBar + 0.25f)
+                val incomingRhythmEnd = min(7.7f, cueBar + 0.15f)
+                val outgoingRhythmStart = max(3.0f, cueBar - 2.5f)
+                val outgoingTailStart = min(7.5f, cueBar + 0.45f)
+                val outgoingTailEnd = 8.0f
+
+                val fillFloor = if (outgoingFillEnabled) report.outgoingFillLevel.coerceIn(0f, OUTGOING_FILL_MAX_GAIN) else 0f
+                val rawOutOther =
+                    0.72f * fadeOut(b, outgoingTailStart, outgoingTailEnd) +
+                        0.28f * fadeOut(b, 2.0f, outgoingTailStart)
+                val rawOutDrum =
+                    0.68f * fadeOut(b, outgoingTailStart, outgoingTailEnd) +
+                        0.32f * fadeOut(b, outgoingRhythmStart, outgoingTailStart)
+                val rawOutBass =
+                    0.28f * fadeOut(b, outgoingTailStart, outgoingTailEnd) +
+                        0.72f * fadeOut(b, max(3.0f, cueBar - 2.2f), outgoingTailStart)
+
+                val vocalStart = if (vocalAware) (report.vocalHandoff.fadeStartBar / scale).coerceIn(0f, 8f) else 3.5f
+                val vocalEnd = if (vocalAware) (report.vocalHandoff.fadeEndBar / scale).coerceIn(vocalStart + 0.1f, 8f) else 6.0f
+                val rawOutVocal = fadeOut(b, vocalStart, vocalEnd)
+
+                val outOther = fillFloor + (1f - fillFloor) * rawOutOther
+                val outBass = fillFloor + (1f - fillFloor) * rawOutBass
+                val outVocal = if (vocalAware) rawOutVocal else fillFloor + (1f - fillFloor) * rawOutVocal
+
+                val inOther = fadeIn(b, 0.35f, incomingBedEnd)
+                val inDrums = fadeIn(b, 0.75f, incomingRhythmEnd)
+                val inBass = fadeIn(b, 2.0f, incomingRhythmEnd)
+                val inVocal =
+                    when {
+                        !vocalAware -> fadeIn(b, 2.5f, incomingBedEnd)
+                        report.cueSynchronousVocalEntry.enabled -> fadeIn(b, max(0.5f, cueBar - 0.15f), cueBar + 0.2f)
+                        else -> fadeIn(b, max(5.2f, cueBar + 0.15f), 8.0f)
+                    }
+
+                val lowReveal = if (frequencyStaging) fadeIn(b, 1.5f, incomingRhythmEnd) else 1f
+                val darkness =
+                    if (frequencyStaging) {
+                        fadeIn(b, 4.0f, 6.5f) * fadeOut(b, 7.0f, 8.0f)
+                    } else {
+                        0f
+                    }
+                val echoSend =
+                    if (vocalAware) {
+                        smoothRamp(b, vocalStart - 0.6f, vocalStart - 0.2f, 0f, 1f) *
+                            smoothRamp(b, vocalStart + 0.15f, vocalEnd - 0.15f, 1f, 0f)
+                    } else {
+                        0f
+                    }
+                val outFull = (0.34f * outOther + 0.33f * rawOutDrum + 0.33f * outBass).coerceIn(0f, 1f)
+                val inFull = (0.34f * inOther + 0.33f * inDrums + 0.33f * inBass).coerceIn(0f, 1f)
+                AutomixBandGains(
+                    outgoingFull = outFull,
+                    outgoingLow = outBass,
+                    outgoingMid = (0.5f * outOther + 0.5f * outVocal).coerceIn(0f, 1f),
+                    outgoingHigh = (outOther * (1f - 0.35f * darkness)).coerceIn(0f, 1f),
+                    incomingFull = inFull,
+                    incomingLow = (inBass * lowReveal).coerceIn(0f, 1f),
+                    incomingMid = (0.55f * inOther + 0.45f * inVocal).coerceIn(0f, 1f),
+                    incomingHigh = inOther,
+                    outgoingVocal = outVocal,
+                    incomingVocal = inVocal,
+                    outgoingDarkness = darkness,
+                    incomingLowReveal = lowReveal,
+                    echoSend = echoSend,
+                    loudnessGain = interpolateLoudnessGain(report.loudnessCurveDb, progress, loudnessControlEnabled),
+                )
+            }
+        }
+    }
+
+    fun phaseFor(
+        bar: Float,
+        totalBars: Int,
+        report: AutomixAnalysisReport,
+        qaFallback: Boolean,
+    ): AutomixTransitionPhase {
+        if (qaFallback) return AutomixTransitionPhase.FALLBACK
+        val progress = (bar / totalBars.coerceAtLeast(1)).coerceIn(0f, 1f)
+        return when {
+            progress >= 0.999f -> AutomixTransitionPhase.COMPLETED
+            progress >= 0.75f -> AutomixTransitionPhase.TEMPO_RELEASE
+            bar >= report.vocalHandoff.fadeStartBar -> AutomixTransitionPhase.VOCAL_HANDOFF
+            progress >= 0.25f -> AutomixTransitionPhase.BASS_SWAP
+            else -> AutomixTransitionPhase.PRE_BLEND
+        }
+    }
+
+    /** Run full pair analysis using captured acoustic profiles when available or deterministic estimates otherwise. */
+    fun analyzePair(
+        outgoingSong: SongItem,
+        incomingSong: SongItem,
+        outgoingProfile: AutomixTrackProfile? = null,
+        incomingProfile: AutomixTrackProfile? = null,
+        mode: AutomixTransitionMode = AutomixTransitionMode.STEM_AWARE,
+        transitionBars: Int = DEFAULT_TRANSITION_BARS,
+        cueSensitivity: Double = DEFAULT_CUE_SENSITIVITY,
+        releaseDurationSeconds: Double = DEFAULT_TEMPO_RELEASE_SECONDS,
+        qualityGateEnabled: Boolean = true,
+        analyzedAtEpochMs: Long = 0L,
+    ): AutomixAnalysisReport {
+        val bars = transitionBars.coerceIn(4, 16)
+        val transitionBeats = bars * PULSES_PER_BAR
+        val outDuration = (outgoingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: outgoingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
+        val inDuration = (incomingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: incomingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
+
+        val usedCaptured = outgoingProfile?.hasCapturedAudio == true || incomingProfile?.hasCapturedAudio == true
+
+        val outCandidates =
+            if (outgoingProfile?.hasCapturedAudio == true) {
+                tempoCandidatesFromOnset(outgoingProfile.onsetStrength, outgoingProfile.sampleRate, outgoingProfile.hopLength)
+            } else {
+                listOf(AutomixTempoCandidate(estimateFallbackBpm(outgoingSong.id), 1.0))
+            }
+        val inCandidates =
+            if (incomingProfile?.hasCapturedAudio == true) {
+                tempoCandidatesFromOnset(incomingProfile.onsetStrength, incomingProfile.sampleRate, incomingProfile.hopLength)
+            } else {
+                listOf(AutomixTempoCandidate(estimateFallbackBpm(incomingSong.id), 1.0))
+            }
+        val (outBpm, inBpm) = selectTempoPair(outCandidates, inCandidates)
+
+        val outBeats =
+            trackBeats(
+                onset = outgoingProfile?.onsetStrength ?: FloatArray(0),
+                sampleRate = outgoingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
+                hopLength = outgoingProfile?.hopLength ?: ONSET_HOP_LENGTH,
+                tempoBpm = outBpm,
+                durationSeconds = outDuration,
+            )
+        val inBeats =
+            trackBeats(
+                onset = incomingProfile?.onsetStrength ?: FloatArray(0),
+                sampleRate = incomingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
+                hopLength = incomingProfile?.hopLength ?: ONSET_HOP_LENGTH,
+                tempoBpm = inBpm,
+                durationSeconds = inDuration,
+            )
+
+        val outCueCandidates =
+            if (outgoingProfile?.hasCapturedAudio == true) {
+                detectStructuralCueCandidates(outgoingProfile.fullRmsDb, outgoingProfile.lowBandDb, outgoingProfile.frameSeconds, cueSensitivity)
+            } else {
+                emptyList()
+            }
+        val inCueCandidates =
+            if (incomingProfile?.hasCapturedAudio == true) {
+                detectStructuralCueCandidates(incomingProfile.fullRmsDb, incomingProfile.lowBandDb, incomingProfile.frameSeconds, cueSensitivity)
+            } else {
+                emptyList()
+            }
+
+        val outCue = chooseCue(outCueCandidates, outBeats, outgoing = true, transitionBeats = transitionBeats)
+        val inCue = chooseCue(inCueCandidates, inBeats, outgoing = false, transitionBeats = transitionBeats)
+
+        val rawTransitionSec = transitionBeats * (60.0 / outBpm)
+        val maxAllowedSec = min(outDuration * 0.45, inDuration * 0.45).coerceAtLeast(3.0)
+        val transitionDuration = rawTransitionSec.coerceIn(3.0, min(28.0, maxAllowedSec))
+        val outStart = (outCue.snappedSeconds - transitionDuration).coerceIn(0.0, max(0.0, outDuration - transitionDuration))
+        val inStart = (inCue.snappedSeconds - transitionDuration * 0.5).coerceIn(0.0, max(0.0, inDuration - transitionDuration))
+        val stretchRate = (outBpm / inBpm).coerceIn(CUE_VOCAL_MIN_PLAYBACK_RATE, CUE_VOCAL_MAX_PLAYBACK_RATE)
+        val cueBar = ((bars * 0.5f) + 0.5f * ((inCue.snappedSeconds - inStart) / transitionDuration).toFloat().coerceIn(0f, 1f) - 0.25f)
+            .coerceIn(bars * 0.35f, bars * 0.85f)
+
+        val vocalHandoff =
+            detectVocalHandoff(
+                vocalBandDb = outgoingProfile?.vocalBandDb ?: FloatArray(0),
+                frameSeconds = outgoingProfile?.frameSeconds ?: 0.05,
+                transitionStartSeconds = outStart,
+                transitionDurationSeconds = transitionDuration,
+                transitionBars = bars,
+            )
+
+        val tempoMap =
+            buildTempoMap(
+                outgoingBpm = outBpm,
+                incomingBpm = inBpm,
+                transitionStartSeconds = inStart,
+                cueTargetSeconds = inCue.snappedSeconds,
+                releaseDurationSeconds = releaseDurationSeconds,
+            )
+        val vocalReveal =
+            detectNextVocalLineStart(
+                vocalBandDb = incomingProfile?.vocalBandDb ?: FloatArray(0),
+                frameSeconds = incomingProfile?.frameSeconds ?: 0.05,
+                releaseEndSeconds = inStart + transitionDuration + releaseDurationSeconds,
+            )
+        val cueVocalEntry =
+            planCueSynchronousVocalEntry(
+                incomingVocalDb = incomingProfile?.vocalBandDb ?: FloatArray(0),
+                outgoingVocalDb = outgoingProfile?.vocalBandDb ?: FloatArray(0),
+                frameSeconds = incomingProfile?.frameSeconds ?: outgoingProfile?.frameSeconds ?: 0.05,
+                incomingCueSeconds = inCue.snappedSeconds,
+                incomingTransitionStartSeconds = inStart,
+                incomingTransitionEndSeconds = inStart + transitionDuration,
+                outgoingCueSeconds = outCue.snappedSeconds,
+                outgoingQuietThresholdDb = vocalHandoff.quietThresholdDb,
+                playbackRate = stretchRate,
+            )
+
+        val outQa =
+            evaluateDrumGridQa(
+                onset = outgoingProfile?.onsetStrength ?: FloatArray(0),
+                sampleRate = outgoingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
+                hopLength = outgoingProfile?.hopLength ?: ONSET_HOP_LENGTH,
+                bpm = outBpm,
+                windowStartSeconds = outStart,
+                transitionDurationSeconds = transitionDuration,
+            )
+        val inQa =
+            evaluateDrumGridQa(
+                onset = incomingProfile?.onsetStrength ?: FloatArray(0),
+                sampleRate = incomingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
+                hopLength = incomingProfile?.hopLength ?: ONSET_HOP_LENGTH,
+                bpm = inBpm,
+                windowStartSeconds = inStart,
+                transitionDurationSeconds = transitionDuration,
+            )
+
+        val loudnessCurve =
+            computeLoudnessCurveDb(
+                outgoingFullDb = outgoingProfile?.fullRmsDb ?: FloatArray(0),
+                incomingFullDb = incomingProfile?.fullRmsDb ?: FloatArray(0),
+            )
+        val fillLevel =
+            (10.0.pow(-OUTGOING_FILL_TARGET_DB_BELOW_INCOMING / 20.0)).toFloat()
+                .coerceIn(OUTGOING_FILL_MIN_GAIN, OUTGOING_FILL_MAX_GAIN)
+
+        val driftFailure = qualityGateEnabled && (!outQa.passed || !inQa.passed) && usedCaptured
+        val tempoSpreadFailure = abs(ln(outBpm / inBpm)) > 0.28
+        val qaPassed = !driftFailure && !tempoSpreadFailure
+        val fallbackReason =
+            when {
+                tempoSpreadFailure -> "tempo_spread"
+                driftFailure -> "drum_drift"
+                else -> null
+            }
+
+        return AutomixAnalysisReport(
+            outgoingSongId = outgoingSong.id,
+            outgoingTitle = outgoingSong.title,
+            outgoingArtist = outgoingSong.artists.joinToString { it.name },
+            outgoingDurationSeconds = outDuration,
+            incomingSongId = incomingSong.id,
+            incomingTitle = incomingSong.title,
+            incomingArtist = incomingSong.artists.joinToString { it.name },
+            incomingDurationSeconds = inDuration,
+            mode = mode,
+            usedCapturedAudio = usedCaptured,
+            transitionBeats = transitionBeats,
+            transitionBars = bars,
+            transitionDurationSeconds = transitionDuration,
+            outgoingEstimatedBpm = outBpm,
+            incomingEstimatedBpm = inBpm,
+            incomingMatchedBpm = inBpm * stretchRate,
+            incomingTimeStretchRate = stretchRate,
+            outgoingCueCandidateSeconds = outCue.candidateSeconds,
+            outgoingCueSnappedSeconds = outCue.snappedSeconds,
+            outgoingTransitionStartSeconds = outStart,
+            outgoingCueSource = outCue.source,
+            incomingCueCandidateSeconds = inCue.candidateSeconds,
+            incomingCueSnappedSeconds = inCue.snappedSeconds,
+            incomingTransitionStartSeconds = inStart,
+            incomingCueSource = inCue.source,
+            incomingCueBar = cueBar,
+            cueSensitivity = cueSensitivity,
+            outgoingFillLevel = fillLevel,
+            outgoingTempoCandidates = outCandidates,
+            incomingTempoCandidates = inCandidates,
+            vocalHandoff = vocalHandoff,
+            incomingVocalReveal = vocalReveal,
+            cueSynchronousVocalEntry = cueVocalEntry,
+            tempoMap = tempoMap,
+            outgoingDrumQa = outQa,
+            incomingDrumQa = inQa,
+            loudnessCurveDb = loudnessCurve,
+            qaPassed = qaPassed,
+            fallbackReason = fallbackReason,
+            analyzedAtEpochMs = analyzedAtEpochMs,
+        )
+    }
+
+    private fun interpolateLoudnessGain(
+        curveDb: List<Float>,
+        progress: Float,
+        enabled: Boolean,
+    ): Float {
+        if (!enabled || curveDb.isEmpty()) return 1f
+        val scaled = progress.coerceIn(0f, 1f) * (curveDb.size - 1)
+        val lo = floor(scaled).toInt().coerceIn(0, curveDb.lastIndex)
+        val hi = min(curveDb.lastIndex, lo + 1)
+        val frac = scaled - lo
+        val db = curveDb[lo] + (curveDb[hi] - curveDb[lo]) * frac
+        return 10.0.pow(db / 20.0).toFloat().coerceIn(0.7f, 1.8f)
+    }
+
+    private fun buildUniformBeats(
+        start: Double,
+        duration: Double,
+        period: Double,
+    ): List<Double> {
+        val result = mutableListOf<Double>()
+        var t = start
+        while (t <= duration) {
+            result += t
+            t += period
+        }
+        return result
+    }
+
+    private fun nearestIndex(
+        values: List<Double>,
+        target: Double,
+    ): Int {
+        var bestIdx = 0
+        var bestDist = abs(values[0] - target)
+        for (i in 1 until values.size) {
+            val d = abs(values[i] - target)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        return bestIdx
+    }
+
+    private fun estimateFallbackBpm(songId: String): Double {
+        val hash = songId.fold(17) { acc, c -> acc * 31 + c.code }
+        val normalized = (abs(hash) % 45)
+        return 86.0 + normalized
+    }
+
+    private fun median(values: List<Double>): Double {
+        if (values.isEmpty()) return 0.0
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 0) 0.5 * (sorted[mid - 1] + sorted[mid]) else sorted[mid]
+    }
+
+    private fun percentile(
+        values: List<Double>,
+        p: Double,
+    ): Double {
+        if (values.isEmpty()) return 0.0
+        val sorted = values.sorted()
+        val idx = ((p / 100.0) * (sorted.size - 1)).coerceIn(0.0, sorted.lastIndex.toDouble())
+        val lo = floor(idx).toInt()
+        val hi = min(sorted.lastIndex, lo + 1)
+        return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo)
+    }
+}

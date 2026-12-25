@@ -57,9 +57,11 @@ import com.metrolist.android.utils.shareText
 import com.metrolist.shared.api.artwork.CanvasContentSource
 import com.metrolist.shared.api.artwork.YouTubeCanvasClip
 import com.metrolist.shared.api.lyrics.LyricsUtils
+import com.metrolist.shared.automix.AutomixAnalysisStore
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.KIND_DOWNLOAD
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.automix_analysis_action
 import com.metrolist.shared.generated.resources.cast_permission_required
 import com.metrolist.shared.generated.resources.copied
 import com.metrolist.shared.generated.resources.remove_from_queue
@@ -70,9 +72,12 @@ import com.metrolist.shared.listentogether.ListenTogetherRoomRole
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.automix.AutomixAnalysisSheetContent
+import com.metrolist.shared.ui.automix.AutomixTransitionOverlay
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.lyrics.LyricsShareDialog
+import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.components.rememberModalSheetState
 import com.metrolist.shared.ui.menu.listenTogetherMenuAction
 import com.metrolist.shared.ui.player.PlayerArtworkCrossfade
@@ -518,4 +523,41 @@ class AndroidPlayerPlatform(
         val manager = listenTogetherManager ?: AndroidListenTogetherManager.initialize(activity ?: App.instance, playerConnection)
         manager.prepareQueueImport(title, songs)
     }
+
+    @Composable
+    override fun AutomixOverlay(
+        onOpenAnalysis: () -> Unit,
+        modifier: Modifier,
+    ) {
+        if (!Settings.shared.automixEnabled || !Settings.shared.automixShowTransitionUi) return
+        val liveState by AutomixAnalysisStore.liveState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+        AutomixTransitionOverlay(
+            state = liveState,
+            onClick = onOpenAnalysis,
+            modifier = modifier,
+        )
+    }
+
+    @Composable
+    override fun AutomixAnalysisSheet(onDismiss: () -> Unit) {
+        val liveState by AutomixAnalysisStore.liveState.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+        LaunchedEffect(Unit) {
+            if (liveState.report == null) playerConnection.analyzeAutomixPair()
+        }
+        ModalSheet(onDismissRequest = onDismiss) {
+            AutomixAnalysisSheetContent(
+                state = liveState,
+                onReanalyze = playerConnection::analyzeAutomixPair,
+                onDismiss = onDismiss,
+            )
+        }
+    }
+
+    @Composable
+    override fun automixMenuAction(onOpenAnalysis: () -> Unit): PlayerMenuAction? =
+        PlayerMenuAction(
+            icon = MetrolistIcons.Outlined.AutoAwesome,
+            title = stringResource(Res.string.automix_analysis_action),
+            onClick = onOpenAnalysis,
+        )
 }

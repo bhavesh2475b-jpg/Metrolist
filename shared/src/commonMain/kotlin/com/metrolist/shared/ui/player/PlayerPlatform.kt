@@ -152,6 +152,18 @@ interface PlayerPlatform {
         title: String,
         songs: List<SongItem>,
     )
+
+    @Composable
+    fun AutomixOverlay(
+        onOpenAnalysis: () -> Unit,
+        modifier: Modifier = Modifier,
+    ) = Unit
+
+    @Composable
+    fun AutomixAnalysisSheet(onDismiss: () -> Unit) = Unit
+
+    @Composable
+    fun automixMenuAction(onOpenAnalysis: () -> Unit): PlayerMenuAction? = null
 }
 
 val LocalPlayerPlatform = staticCompositionLocalOf<PlayerPlatform> { error("No PlayerPlatform provided") }

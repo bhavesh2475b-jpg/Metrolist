@@ -14,6 +14,8 @@ package com.metrolist.shared.ui.settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
+import com.metrolist.shared.automix.AutomixEngine
+import com.metrolist.shared.automix.AutomixTransitionMode
 import com.metrolist.shared.generated.resources.*
 import com.metrolist.shared.settings.KeepScreenOnMode
 import com.metrolist.shared.settings.LoudnessLevel
@@ -297,6 +299,169 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 settings.crossfadeGapless = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
             }
+        }
+        if (host.platform == SettingsPlatform.ANDROID) {
+            val automixModeChoices =
+                    listOf(
+                        SettingsChoice(
+                            AutomixTransitionMode.STEM_AWARE.name,
+                            stringResource(Res.string.automix_mode_stem_aware),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.SMOOTH_BLEND.name,
+                            stringResource(Res.string.automix_mode_smooth_blend),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.PHRASE_CUT.name,
+                            stringResource(Res.string.automix_mode_phrase_cut),
+                        ),
+                    )
+                // Grouped into SettingsPageId.AUTOMIX subpage via SettingsOrganization.
+                group("automix_transition", stringResource(Res.string.automix_section_transition)) {
+                    switch(
+                        id = "automixEnabled",
+                        title = stringResource(Res.string.automix_enable),
+                        description = stringResource(Res.string.automix_enable_desc),
+                        checked = settings.automixEnabled,
+                    ) {
+                        settings.automixEnabled = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    choice(
+                        id = "automixTransitionMode",
+                        title = stringResource(Res.string.automix_mode),
+                        valueLabel = automixModeChoices.first { it.id == settings.automixTransitionMode.name }.label,
+                        choices = automixModeChoices,
+                        selectedChoiceId = settings.automixTransitionMode.name,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixTransitionMode = AutomixTransitionMode.valueOf(it)
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    inlineSlider(
+                        id = "automixTransitionBars",
+                        title = stringResource(Res.string.automix_bars),
+                        valueLabel =
+                            stringResource(
+                                Res.string.automix_bars_value,
+                                settings.automixTransitionBars,
+                                settings.automixTransitionBars * AutomixEngine.PULSES_PER_BAR,
+                            ),
+                        value = settings.automixTransitionBars.toFloat(),
+                        defaultValue = settings.defaultValue(settings::automixTransitionBars).toFloat(),
+                        range = 4f..16f,
+                        steps = 11,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixTransitionBars = it.roundToInt().coerceIn(4, 16)
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    switch(
+                        id = "automixTempoMatching",
+                        title = stringResource(Res.string.automix_tempo_matching),
+                        description = stringResource(Res.string.automix_tempo_matching_desc),
+                        checked = settings.automixTempoMatching,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixTempoMatching = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    val releaseTenths = (settings.automixTempoReleaseSeconds * 10f).roundToInt()
+                    inlineSlider(
+                        id = "automixTempoReleaseSeconds",
+                        title = stringResource(Res.string.automix_tempo_release_duration),
+                        valueLabel =
+                            stringResource(
+                                Res.string.automix_tempo_release_value,
+                                "${releaseTenths / 10}.${releaseTenths % 10}",
+                            ),
+                        value = settings.automixTempoReleaseSeconds,
+                        defaultValue = settings.defaultValue(settings::automixTempoReleaseSeconds),
+                        range = 2f..10f,
+                        steps = 15,
+                        enabled = settings.automixEnabled && settings.automixTempoMatching,
+                    ) {
+                        settings.automixTempoReleaseSeconds = ((it * 10f).roundToInt() / 10f).coerceIn(2f, 10f)
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                }
+                group("automix_dsp", stringResource(Res.string.automix_section_analysis)) {
+                    switch(
+                        id = "automixVocalAware",
+                        title = stringResource(Res.string.automix_vocal_aware),
+                        description = stringResource(Res.string.automix_vocal_aware_desc),
+                        checked = settings.automixVocalAware,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixVocalAware = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    switch(
+                        id = "automixFrequencyStaging",
+                        title = stringResource(Res.string.automix_frequency_staging),
+                        description = stringResource(Res.string.automix_frequency_staging_desc),
+                        checked = settings.automixFrequencyStaging,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixFrequencyStaging = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    switch(
+                        id = "automixOutgoingFill",
+                        title = stringResource(Res.string.automix_outgoing_fill),
+                        description = stringResource(Res.string.automix_outgoing_fill_desc),
+                        checked = settings.automixOutgoingFill,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixOutgoingFill = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    val sensitivityPercent = (settings.automixCueSensitivity * 100f).roundToInt()
+                    inlineSlider(
+                        id = "automixCueSensitivity",
+                        title = stringResource(Res.string.automix_cue_sensitivity),
+                        valueLabel = "$sensitivityPercent%",
+                        value = settings.automixCueSensitivity,
+                        defaultValue = settings.defaultValue(settings::automixCueSensitivity),
+                        range = 0.2f..0.9f,
+                        steps = 13,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixCueSensitivity = ((it * 20f).roundToInt() / 20f).coerceIn(0.2f, 0.9f)
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    switch(
+                        id = "automixLoudnessControl",
+                        title = stringResource(Res.string.automix_loudness_control),
+                        description = stringResource(Res.string.automix_loudness_control_desc),
+                        checked = settings.automixLoudnessControl,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixLoudnessControl = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                }
+                group("automix_quality", stringResource(Res.string.automix_section_quality)) {
+                    switch(
+                        id = "automixQualityGate",
+                        title = stringResource(Res.string.automix_quality_gate),
+                        description = stringResource(Res.string.automix_quality_gate_desc),
+                        checked = settings.automixQualityGate,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixQualityGate = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    switch(
+                        id = "automixShowTransitionUi",
+                        title = stringResource(Res.string.automix_show_transition_ui),
+                        description = stringResource(Res.string.automix_show_transition_ui_desc),
+                        checked = settings.automixShowTransitionUi,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixShowTransitionUi = it
+                    }
+                }
         }
         group("queue", stringResource(Res.string.queue)) {
             switch(

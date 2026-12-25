@@ -2,6 +2,7 @@ package com.metrolist.android.playback
 
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import com.metrolist.shared.automix.AutomixBandGains
 import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.MusicQueueSnapshot
@@ -120,6 +121,16 @@ interface AndroidPlaybackPlayer {
         progress: Float,
         durationMs: Long,
     )
+
+    fun setAutomixStage(
+        bandGains: AutomixBandGains,
+        beatDelaySeconds: Double,
+        incomingRate: Float,
+    ) {}
+
+    fun clearAutomixStage() {}
+
+    fun flushAutomixProfiles() {}
 
     fun startNextPlayback(): Boolean
 

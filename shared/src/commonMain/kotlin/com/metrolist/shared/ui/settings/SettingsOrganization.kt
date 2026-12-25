@@ -2,6 +2,8 @@ package com.metrolist.shared.ui.settings
 
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.automix_summary
+import com.metrolist.shared.generated.resources.automix_title
 import com.metrolist.shared.generated.resources.queue
 import com.metrolist.shared.generated.resources.settings_home_library
 import com.metrolist.shared.generated.resources.settings_home_library_description
@@ -22,6 +24,13 @@ internal fun organizeSettingsRegistry(registry: SettingsUiRegistry): SettingsUiR
             stringResource(Res.string.settings_navigation_gestures_description),
             moreSettings,
             groupIds = setOf("tabs", "gestures", "misc"),
+        ).withSubpage(
+            SettingsPageId.PLAYER,
+            SettingsPageId.AUTOMIX,
+            stringResource(Res.string.automix_title),
+            stringResource(Res.string.automix_summary),
+            moreSettings,
+            groupIds = setOf("automix_transition", "automix_dsp", "automix_quality"),
         ).withSubpage(
             SettingsPageId.PLAYER,
             SettingsPageId.PLAYER_QUEUE,

@@ -1224,6 +1224,7 @@ fun PlayerScreen(
 
     var showPlayerMenu by remember { mutableStateOf(false) }
     var showSongDetails by remember { mutableStateOf(false) }
+    var showAutomixAnalysis by remember { mutableStateOf(false) }
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showLyricsMenu by remember { mutableStateOf(false) }
     var showLyricsOffsetEditor by rememberSaveable(currentSong?.id) { mutableStateOf(false) }
@@ -2942,6 +2943,11 @@ fun PlayerScreen(
                                         ),
                                 )
 
+                                platform.AutomixOverlay(
+                                    onOpenAnalysis = { showAutomixAnalysis = true },
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                )
+
                                 Row(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3697,6 +3703,11 @@ fun PlayerScreen(
                     MaterialTheme(colorScheme = playerAppColorScheme) {
                         CompositionLocalProvider(LocalPlayerAppColorScheme provides playerAppColorScheme) {
                             PopupVisibility(visible = showPlayerMenu) {
+                                val automixAction =
+                                    platform.automixMenuAction {
+                                        showPlayerMenu = false
+                                        showAutomixAnalysis = true
+                                    }
                                 platform.PlayerMenu(
                                     viewModel = viewModel,
                                     hasSleepTimerButton = hasSleepTimerButton,
@@ -3708,12 +3719,16 @@ fun PlayerScreen(
                                         showPlayerMenu = false
                                         showSongDetails = true
                                     },
-                                    extraActions = landscapeMenuActions,
+                                    extraActions = landscapeMenuActions + listOfNotNull(automixAction),
                                 )
                             }
 
                             PopupVisibility(visible = showSongDetails) {
                                 platform.SongDetailsSheet(viewModel = viewModel, onDismiss = { showSongDetails = false })
+                            }
+
+                            PopupVisibility(visible = showAutomixAnalysis) {
+                                platform.AutomixAnalysisSheet(onDismiss = { showAutomixAnalysis = false })
                             }
 
                             PopupVisibility(visible = showSleepTimerDialog) {

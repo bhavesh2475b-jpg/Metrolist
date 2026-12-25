@@ -238,6 +238,19 @@ val AutoBackupEnabledKey = "autoBackupEnabled"
 val AutoBackupFrequencyKey = "autoBackupFrequency"
 val AutoBackupLastSuccessEpochKey = "autoBackupLastSuccessEpoch"
 
+val AutomixEnabledKey = "automixEnabled"
+val AutomixTransitionModeKey = "automixTransitionMode"
+val AutomixTransitionBarsKey = "automixTransitionBars"
+val AutomixTempoMatchingKey = "automixTempoMatching"
+val AutomixVocalAwareKey = "automixVocalAware"
+val AutomixCueSensitivityKey = "automixCueSensitivity"
+val AutomixOutgoingFillKey = "automixOutgoingFill"
+val AutomixFrequencyStagingKey = "automixFrequencyStaging"
+val AutomixTempoReleaseSecondsKey = "automixTempoReleaseSeconds"
+val AutomixLoudnessControlKey = "automixLoudnessControl"
+val AutomixQualityGateKey = "automixQualityGate"
+val AutomixShowTransitionUiKey = "automixShowTransitionUi"
+
 enum class SongSortType {
     CREATE_DATE,
     NAME,
