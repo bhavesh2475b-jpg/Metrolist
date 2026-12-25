@@ -197,7 +197,7 @@ internal class AutomixPcmCaptureStore(
                         samples = samples,
                         sampleRateHz = ring.outputSampleRateHz,
                         channelCount = 1,
-                        durationMs = if (expectedTrackDurationMs > 0L) expectedTrackDurationMs else capturedDurationMs,
+                        totalTrackDurationMs = if (expectedTrackDurationMs > 0L) expectedTrackDurationMs else capturedDurationMs,
                         coverage = AnalysisCoverage.PARTIAL_WINDOW,
                         sourceLabel = sourceLabel,
                     ),
