@@ -19,6 +19,7 @@ object AutomixAnalysisStore {
 
     private val profileLock = Any()
     private val profiles = LinkedHashMap<String, AutomixTrackProfile>(16, 0.75f, true)
+    private val tempoCache = LinkedHashMap<String, AutomixCachedTempo>(16, 0.75f, true)
 
     private val mutableLatestReport = MutableStateFlow<AutomixAnalysisReport?>(null)
     val latestReport: StateFlow<AutomixAnalysisReport?> = mutableLatestReport.asStateFlow()
@@ -32,6 +33,9 @@ object AutomixAnalysisStore {
     fun saveProfile(profile: AutomixTrackProfile) {
         if (!profile.hasCapturedAudio) return
         synchronized(profileLock) {
+            val existing = profiles[profile.songId]
+            // Never overwrite a longer acoustic capture with a shorter preload/re-seek snippet.
+            if (existing != null && profile.capturedFrames < existing.capturedFrames) return
             profiles[profile.songId] = profile
             while (profiles.size > MAX_CACHED_PROFILES) {
                 val oldestKey = profiles.entries.firstOrNull()?.key ?: break
@@ -43,6 +47,34 @@ object AutomixAnalysisStore {
     fun getProfile(songId: String): AutomixTrackProfile? =
         synchronized(profileLock) {
             profiles[songId]
+        }
+
+    fun getCachedTempo(songId: String): AutomixCachedTempo? =
+        synchronized(profileLock) {
+            tempoCache[songId]
+        }
+
+    fun saveCachedTempo(
+        songId: String,
+        tempo: AutomixCachedTempo,
+    ): AutomixCachedTempo =
+        synchronized(profileLock) {
+            val existing = tempoCache[songId]
+            val shouldReplace =
+                when {
+                    existing == null -> true
+                    existing.analyzedFrames < 400 && tempo.analyzedFrames > existing.analyzedFrames -> true
+                    tempo.analyzedFrames >= existing.analyzedFrames + 160 && tempo.confidence >= existing.confidence - 0.1 -> true
+                    tempo.analyzedFrames >= existing.analyzedFrames && tempo.confidence > existing.confidence + 0.15 -> true
+                    else -> false
+                }
+            val chosen = if (existing == null || shouldReplace) tempo else existing
+            tempoCache[songId] = chosen
+            while (tempoCache.size > MAX_CACHED_PROFILES) {
+                val oldestKey = tempoCache.entries.firstOrNull()?.key ?: break
+                tempoCache.remove(oldestKey)
+            }
+            chosen
         }
 
     fun updateStatus(status: AutomixAnalysisStatus) {
@@ -138,6 +170,7 @@ object AutomixAnalysisStore {
     fun clearProfiles() {
         synchronized(profileLock) {
             profiles.clear()
+            tempoCache.clear()
         }
         mutableLatestReport.value = null
         mutableAnalysisStatus.value = AutomixAnalysisStatus.IDLE

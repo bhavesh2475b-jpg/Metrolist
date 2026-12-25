@@ -101,6 +101,130 @@ object AutomixEngine {
         return cos(0.5 * PI * x).toFloat().coerceIn(0f, 1f)
     }
 
+    /**
+     * Multi-band positive log-energy flux emphasizing kick/bass (55%) and snare/hi-hat (25%)
+     * transients while stripping slow vocal swells and loudness compression pumping via local mean subtraction.
+     */
+    fun computeMultiBandFluxOnset(profile: AutomixTrackProfile): FloatArray {
+        val n = min(min(profile.fullRmsDb.size, profile.lowBandDb.size), profile.highBandDb.size)
+        if (n < 4) return profile.onsetStrength
+        val raw = FloatArray(n)
+        for (i in 1 until n) {
+            val dLow = max(0f, profile.lowBandDb[i] - profile.lowBandDb[i - 1])
+            val dHigh = max(0f, profile.highBandDb[i] - profile.highBandDb[i - 1])
+            val dFull = max(0f, profile.fullRmsDb[i] - profile.fullRmsDb[i - 1])
+            raw[i] = 0.55f * dLow + 0.25f * dHigh + 0.20f * dFull
+        }
+        val win = max(4, (0.4 / profile.frameSeconds.coerceAtLeast(0.01)).roundToInt())
+        val flux = FloatArray(n)
+        for (i in 0 until n) {
+            val lo = max(0, i - win)
+            val hi = min(n, i + win + 1)
+            var sum = 0f
+            for (k in lo until hi) sum += raw[k]
+            val localAvg = sum / max(1, hi - lo)
+            flux[i] = max(0f, raw[i] - 0.85f * localAvg)
+        }
+        return flux
+    }
+
+    /**
+     * Estimate a single track's canonical BPM independently using multi-band flux,
+     * harmonic comb-filter autocorrelation, a 120 BPM log-Gaussian prior, and fine fractional-lag search.
+     */
+    fun estimateTrackTempo(profile: AutomixTrackProfile): AutomixCachedTempo? {
+        val flux = computeMultiBandFluxOnset(profile)
+        val n = flux.size
+        if (n < 80 || profile.frameSeconds <= 0.0) return null
+
+        val frameRate = 1.0 / profile.frameSeconds
+        val minBpm = 65.0
+        val maxBpm = 175.0
+        val minLag = max(2, floor(frameRate * 60.0 / maxBpm).toInt())
+        val maxLag = min(n / 2 - 1, ceil(frameRate * 60.0 / minBpm).toInt())
+        if (maxLag <= minLag) return null
+
+        val mean = flux.average()
+        val centered = DoubleArray(n) { flux[it] - mean }
+        val maxAcfLag = min(n - 1, maxLag * 2 + 2)
+        val acf = DoubleArray(maxAcfLag + 1)
+        for (lag in max(1, minLag / 2)..maxAcfLag) {
+            val count = n - lag
+            var acc = 0.0
+            for (i in 0 until count) {
+                acc += centered[i] * centered[i + lag]
+            }
+            acf[lag] = if (count > 0) max(0.0, acc / count) else 0.0
+        }
+
+        fun acfAt(lag: Double): Double {
+            if (lag < 1.0 || lag >= maxAcfLag) return 0.0
+            val lo = floor(lag).toInt()
+            val hi = min(maxAcfLag, lo + 1)
+            val frac = lag - lo
+            return acf[lo] + (acf[hi] - acf[lo]) * frac
+        }
+
+        fun combScore(bpm: Double): Double {
+            val lag = frameRate * 60.0 / bpm
+            if (lag < minLag || lag > maxLag) return 0.0
+            val logDist = ln(bpm / 120.0) / ln(2.0)
+            val prior = exp(-0.5 * (logDist / 0.55) * (logDist / 0.55))
+            val harmonic =
+                acfAt(lag) +
+                    0.45 * acfAt(lag * 2.0) +
+                    0.25 * acfAt(lag * 0.5) +
+                    0.15 * acfAt(lag * 1.5)
+            return harmonic * prior
+        }
+
+        val coarseCandidates = mutableListOf<Pair<Double, Double>>()
+        val scoreValues = DoubleArray(maxLag - minLag + 1)
+        for (lag in minLag..maxLag) {
+            val bpm = frameRate * 60.0 / lag
+            val s = combScore(bpm)
+            scoreValues[lag - minLag] = s
+            coarseCandidates += bpm to s
+        }
+        val peaks = mutableListOf<Pair<Double, Double>>()
+        for (i in 1 until scoreValues.lastIndex) {
+            if (scoreValues[i] > scoreValues[i - 1] && scoreValues[i] >= scoreValues[i + 1] && scoreValues[i] > 0.0) {
+                peaks += coarseCandidates[i]
+            }
+        }
+        val bestCoarse = peaks.maxByOrNull { it.second } ?: coarseCandidates.maxByOrNull { it.second } ?: return null
+        if (bestCoarse.second <= 1e-6) return null
+
+        // Fine fractional-lag search (±2 BPM in 0.2 BPM steps) eliminates integer-lag quantization error.
+        var bestBpm = bestCoarse.first
+        var bestScore = bestCoarse.second
+        var probe = (bestCoarse.first - 2.0).coerceAtLeast(minBpm)
+        val probeEnd = (bestCoarse.first + 2.0).coerceAtMost(maxBpm)
+        while (probe <= probeEnd) {
+            val s = combScore(probe)
+            if (s > bestScore) {
+                bestScore = s
+                bestBpm = probe
+            }
+            probe += 0.2
+        }
+
+        val medScore = median(scoreValues.map { it }) + 1e-9
+        val confidence = ((bestScore / medScore - 1.0) / 5.0).coerceIn(0.0, 1.0)
+        val topCandidates =
+            (peaks.ifEmpty { listOf(bestCoarse) })
+                .sortedByDescending { it.second }
+                .take(8)
+                .map { (b, s) -> AutomixTempoCandidate(bpm = b, strength = (s / bestScore).coerceIn(0.0, 1.0)) }
+
+        return AutomixCachedTempo(
+            bpm = (bestBpm * 10.0).roundToInt() / 10.0,
+            confidence = confidence,
+            analyzedFrames = n,
+            candidates = topCandidates,
+        )
+    }
+
     /** Normalized autocorrelation peaks in [MIN_TEMPO_BPM, MAX_TEMPO_BPM]. */
     fun tempoCandidatesFromOnset(
         onset: FloatArray,
@@ -929,37 +1053,46 @@ object AutomixEngine {
         val inHasTempoAudio = incomingProfile != null && incomingProfile.capturedFrames >= 80
         val usedCaptured = outgoingProfile?.hasCapturedAudio == true || incomingProfile?.hasCapturedAudio == true
 
-        val rawOutCandidates =
-            if (outHasTempoAudio) {
-                tempoCandidatesFromOnset(outgoingProfile.onsetStrength, outgoingProfile.sampleRate, outgoingProfile.hopLength)
+        // Step 1: Analyze and cache each track's canonical BPM independently so the same song
+        // keeps a stable BPM regardless of which track follows it.
+        val existingOutTempo = AutomixAnalysisStore.getCachedTempo(outgoingSong.id)
+        val outCachedTempo =
+            if (outHasTempoAudio &&
+                (existingOutTempo == null || existingOutTempo.analyzedFrames < 400 || outgoingProfile.capturedFrames >= existingOutTempo.analyzedFrames + 160)
+            ) {
+                estimateTrackTempo(outgoingProfile)?.let { AutomixAnalysisStore.saveCachedTempo(outgoingSong.id, it) } ?: existingOutTempo
             } else {
-                emptyList()
+                existingOutTempo
             }
-        val rawInCandidates =
-            if (inHasTempoAudio) {
-                tempoCandidatesFromOnset(incomingProfile.onsetStrength, incomingProfile.sampleRate, incomingProfile.hopLength)
+        val existingInTempo = AutomixAnalysisStore.getCachedTempo(incomingSong.id)
+        val inCachedTempo =
+            if (inHasTempoAudio &&
+                (existingInTempo == null || existingInTempo.analyzedFrames < 400 || incomingProfile.capturedFrames >= existingInTempo.analyzedFrames + 160)
+            ) {
+                estimateTrackTempo(incomingProfile)?.let { AutomixAnalysisStore.saveCachedTempo(incomingSong.id, it) } ?: existingInTempo
             } else {
-                emptyList()
+                existingInTempo
             }
-        // When one track has not buffered enough audio yet (e.g. a paused preload), match its tempo
-        // neutrally instead of comparing against a synthetic hash BPM and rejecting the transition.
-        val outCandidates =
-            when {
-                rawOutCandidates.isNotEmpty() -> rawOutCandidates
-                rawInCandidates.isNotEmpty() -> listOf(AutomixTempoCandidate(rawInCandidates.first().bpm, 1.0))
-                else -> listOf(AutomixTempoCandidate(TEMPO_CENTRALITY_BPM, 1.0))
+
+        // Step 2: Build the transition plan from the locked per-track BPMs (applying only octave
+        // alignment to the incoming track when both tracks have real BPM estimates).
+        val outBpm = outCachedTempo?.bpm ?: inCachedTempo?.bpm ?: TEMPO_CENTRALITY_BPM
+        val rawInBpm = inCachedTempo?.bpm ?: outBpm
+        val inBpm =
+            if (outCachedTempo != null && inCachedTempo != null) {
+                octaveAlignedBpm(outBpm, rawInBpm).coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
+            } else {
+                rawInBpm
             }
-        val inCandidates =
-            when {
-                rawInCandidates.isNotEmpty() -> rawInCandidates
-                rawOutCandidates.isNotEmpty() -> listOf(AutomixTempoCandidate(rawOutCandidates.first().bpm, 1.0))
-                else -> listOf(AutomixTempoCandidate(TEMPO_CENTRALITY_BPM, 1.0))
-            }
-        val (outBpm, inBpm) = selectTempoPair(outCandidates, inCandidates)
+        val outCandidates = outCachedTempo?.candidates ?: listOf(AutomixTempoCandidate(outBpm, 1.0))
+        val inCandidates = inCachedTempo?.candidates ?: listOf(AutomixTempoCandidate(inBpm, 1.0))
+
+        val outFlux = if (outgoingProfile != null) computeMultiBandFluxOnset(outgoingProfile) else FloatArray(0)
+        val inFlux = if (incomingProfile != null) computeMultiBandFluxOnset(incomingProfile) else FloatArray(0)
 
         val outBeats =
             trackBeats(
-                onset = outgoingProfile?.onsetStrength ?: FloatArray(0),
+                onset = outFlux,
                 sampleRate = outgoingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = outgoingProfile?.hopLength ?: ONSET_HOP_LENGTH,
                 tempoBpm = outBpm,
@@ -967,7 +1100,7 @@ object AutomixEngine {
             )
         val inBeats =
             trackBeats(
-                onset = incomingProfile?.onsetStrength ?: FloatArray(0),
+                onset = inFlux,
                 sampleRate = incomingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = incomingProfile?.hopLength ?: ONSET_HOP_LENGTH,
                 tempoBpm = inBpm,
@@ -1002,7 +1135,7 @@ object AutomixEngine {
         val vocalHandoff =
             detectVocalHandoff(
                 vocalBandDb = outgoingProfile?.vocalBandDb ?: FloatArray(0),
-                frameSeconds = outgoingProfile?.frameSeconds ?: 0.05,
+                frameSeconds = outgoingProfile?.frameSeconds ?: 0.025,
                 transitionStartSeconds = outStart,
                 transitionDurationSeconds = transitionDuration,
                 transitionBars = bars,
@@ -1019,14 +1152,14 @@ object AutomixEngine {
         val vocalReveal =
             detectNextVocalLineStart(
                 vocalBandDb = incomingProfile?.vocalBandDb ?: FloatArray(0),
-                frameSeconds = incomingProfile?.frameSeconds ?: 0.05,
+                frameSeconds = incomingProfile?.frameSeconds ?: 0.025,
                 releaseEndSeconds = inStart + transitionDuration + releaseDurationSeconds,
             )
         val cueVocalEntry =
             planCueSynchronousVocalEntry(
                 incomingVocalDb = incomingProfile?.vocalBandDb ?: FloatArray(0),
                 outgoingVocalDb = outgoingProfile?.vocalBandDb ?: FloatArray(0),
-                frameSeconds = incomingProfile?.frameSeconds ?: outgoingProfile?.frameSeconds ?: 0.05,
+                frameSeconds = incomingProfile?.frameSeconds ?: outgoingProfile?.frameSeconds ?: 0.025,
                 incomingCueSeconds = inCue.snappedSeconds,
                 incomingTransitionStartSeconds = inStart,
                 incomingTransitionEndSeconds = inStart + transitionDuration,
@@ -1037,7 +1170,7 @@ object AutomixEngine {
 
         val outQa =
             evaluateDrumGridQa(
-                onset = outgoingProfile?.onsetStrength ?: FloatArray(0),
+                onset = outFlux,
                 sampleRate = outgoingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = outgoingProfile?.hopLength ?: ONSET_HOP_LENGTH,
                 bpm = outBpm,
@@ -1046,7 +1179,7 @@ object AutomixEngine {
             )
         val inQa =
             evaluateDrumGridQa(
-                onset = incomingProfile?.onsetStrength ?: FloatArray(0),
+                onset = inFlux,
                 sampleRate = incomingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = incomingProfile?.hopLength ?: ONSET_HOP_LENGTH,
                 bpm = inBpm,
@@ -1066,7 +1199,7 @@ object AutomixEngine {
         val outDriftFail = outHasTempoAudio && !outQa.passed
         val inDriftFail = inHasTempoAudio && !inQa.passed
         val driftFailure = qualityGateEnabled && (outDriftFail || inDriftFail)
-        val tempoSpreadFailure = qualityGateEnabled && outHasTempoAudio && inHasTempoAudio && abs(ln(outBpm / inBpm)) > 0.28
+        val tempoSpreadFailure = qualityGateEnabled && outCachedTempo != null && inCachedTempo != null && abs(ln(outBpm / inBpm)) > 0.28
         val qaPassed = !driftFailure && !tempoSpreadFailure
         val fallbackReason =
             when {

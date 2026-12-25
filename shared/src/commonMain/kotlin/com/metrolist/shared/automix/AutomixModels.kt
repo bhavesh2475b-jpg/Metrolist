@@ -42,6 +42,13 @@ data class AutomixTempoCandidate(
     val strength: Double,
 )
 
+data class AutomixCachedTempo(
+    val bpm: Double,
+    val confidence: Double,
+    val analyzedFrames: Int,
+    val candidates: List<AutomixTempoCandidate>,
+)
+
 data class AutomixBeatAnalysis(
     val tempoBpm: Double,
     val tempoCandidates: List<AutomixTempoCandidate>,
