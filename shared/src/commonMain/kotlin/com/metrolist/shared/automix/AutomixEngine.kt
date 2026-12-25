@@ -32,6 +32,10 @@ object AutomixEngine {
     const val ONSET_HOP_LENGTH = 512
     const val PULSES_PER_BAR = 4
     const val DEFAULT_TRANSITION_BARS = 8
+    const val MIN_TRANSITION_BARS = 4
+    const val MAX_TRANSITION_BARS = 64
+    const val MAX_TRANSITION_DURATION_SECONDS = 180.0
+    const val MAX_TRANSITION_DURATION_MS = 180_000L
     const val TRANSITION_PULSES = DEFAULT_TRANSITION_BARS * PULSES_PER_BAR
     const val DEFAULT_TEMPO_RELEASE_SECONDS = 6.48
     const val RELEASE_CONTROL_POINTS = 16
@@ -1301,7 +1305,7 @@ object AutomixEngine {
         qualityGateEnabled: Boolean = true,
         analyzedAtEpochMs: Long = 0L,
     ): AutomixAnalysisReport {
-        val bars = transitionBars.coerceIn(4, 16)
+        val bars = transitionBars.coerceIn(MIN_TRANSITION_BARS, MAX_TRANSITION_BARS)
         val transitionBeats = bars * PULSES_PER_BAR
         val outDuration = (outgoingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: outgoingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
         val inDuration = (incomingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: incomingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
@@ -1419,7 +1423,7 @@ object AutomixEngine {
 
         val rawTransitionSec = transitionBeats * (60.0 / planOutBpm)
         val maxAllowedSec = min(outDuration * 0.45, inDuration * 0.45).coerceAtLeast(3.0)
-        val transitionDuration = rawTransitionSec.coerceIn(3.0, min(28.0, maxAllowedSec))
+        val transitionDuration = rawTransitionSec.coerceIn(3.0, min(MAX_TRANSITION_DURATION_SECONDS, maxAllowedSec))
         val outStart = (outCue.snappedSeconds - transitionDuration).coerceIn(0.0, max(0.0, outDuration - transitionDuration))
         val inStart = (inCue.snappedSeconds - transitionDuration * 0.5).coerceIn(0.0, max(0.0, inDuration - transitionDuration))
         val beatLocked = isBeatLockedMode(selectedMode)

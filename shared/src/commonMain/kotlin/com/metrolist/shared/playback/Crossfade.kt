@@ -127,9 +127,14 @@ fun playbackCrossfadeDurationMs(
     configuredDurationMs: Long,
     outgoingDurationMs: Long,
     incomingDurationMs: Long,
+    maxDurationMs: Long = 15_000L,
 ): Long {
     if (!enabled || (preserveSameAlbumGapless && sameAlbum)) return 0L
-    return minOf(configuredDurationMs.coerceIn(0L, 15_000L), outgoingDurationMs.coerceAtLeast(0L), incomingDurationMs.coerceAtLeast(0L))
+    return minOf(
+        configuredDurationMs.coerceIn(0L, maxDurationMs.coerceAtLeast(0L)),
+        outgoingDurationMs.coerceAtLeast(0L),
+        incomingDurationMs.coerceAtLeast(0L),
+    )
 }
 
 fun playbackCrossfadeGains(progress: Float): Pair<Float, Float> {

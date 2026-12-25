@@ -197,7 +197,10 @@ internal class AndroidQueueTransitions(
                                 ?.transitionDurationSeconds
                                 ?.times(1_000.0)
                                 ?.toLong()
-                        plannedMs ?: (Settings.shared.automixTransitionBars * 2_000L).coerceIn(4_000L, 28_000L)
+                        plannedMs ?: (Settings.shared.automixTransitionBars * 2_000L).coerceIn(
+                            4_000L,
+                            AutomixEngine.MAX_TRANSITION_DURATION_MS,
+                        )
                     } else {
                         (Settings.shared.crossfadeDuration * 1_000f).toLong().coerceAtLeast(1_000L)
                     }
@@ -206,9 +209,15 @@ internal class AndroidQueueTransitions(
                         enabled = blendEnabled,
                         preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
                         sameAlbum = isGapless,
-                        configuredDurationMs = configuredDurationMs.coerceAtMost(28_000L),
+                        configuredDurationMs =
+                            if (automixActive) {
+                                configuredDurationMs.coerceAtMost(AutomixEngine.MAX_TRANSITION_DURATION_MS)
+                            } else {
+                                configuredDurationMs
+                            },
                         outgoingDurationMs = duration,
                         incomingDurationMs = next.duration?.takeIf { it > 0L }?.times(1_000L) ?: duration,
+                        maxDurationMs = if (automixActive) AutomixEngine.MAX_TRANSITION_DURATION_MS else 15_000L,
                     )
                 if (
                     shouldStartAndroidCrossfade(

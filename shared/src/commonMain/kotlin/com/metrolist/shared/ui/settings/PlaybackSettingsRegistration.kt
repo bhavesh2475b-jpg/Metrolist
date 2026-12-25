@@ -381,11 +381,13 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                             ),
                         value = settings.automixTransitionBars.toFloat(),
                         defaultValue = settings.defaultValue(settings::automixTransitionBars).toFloat(),
-                        range = 4f..16f,
-                        steps = 11,
+                        range = AutomixEngine.MIN_TRANSITION_BARS.toFloat()..AutomixEngine.MAX_TRANSITION_BARS.toFloat(),
+                        steps = (AutomixEngine.MAX_TRANSITION_BARS - AutomixEngine.MIN_TRANSITION_BARS) / 4 - 1,
                         enabled = settings.automixEnabled,
                     ) {
-                        settings.automixTransitionBars = it.roundToInt().coerceIn(4, 16)
+                        settings.automixTransitionBars =
+                            ((it / 4f).roundToInt() * 4)
+                                .coerceIn(AutomixEngine.MIN_TRANSITION_BARS, AutomixEngine.MAX_TRANSITION_BARS)
                         host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
                     }
                     switch(

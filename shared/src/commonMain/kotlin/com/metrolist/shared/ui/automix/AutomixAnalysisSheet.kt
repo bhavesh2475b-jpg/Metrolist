@@ -761,9 +761,15 @@ private fun TransitionTimelineCanvas(
         val padY = 8.dp.toPx()
         val chartH = (size.height - padY * 2f).coerceAtLeast(1f)
 
-        // Vertical bar grid lines.
+        // Vertical bar grid lines (keep readable at 32-64 bars by stepping by 2 or 4 bars).
         val barCount = report.transitionBars.coerceAtLeast(2)
-        for (b in 0..barCount) {
+        val gridStep =
+            when {
+                barCount > 32 -> 4
+                barCount > 16 -> 2
+                else -> 1
+            }
+        for (b in 0..barCount step gridStep) {
             val x = size.width * (b.toFloat() / barCount)
             drawLine(
                 color = gridColor,

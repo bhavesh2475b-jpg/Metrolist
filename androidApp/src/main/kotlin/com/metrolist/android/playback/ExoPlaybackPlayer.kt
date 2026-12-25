@@ -58,6 +58,7 @@ import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
 import com.metrolist.innertubex.sabr.ExperimentalSabrApi
 import com.metrolist.innertubex.sabr.findSabrProtocolException
 import com.metrolist.shared.automix.AutomixBandGains
+import com.metrolist.shared.automix.AutomixEngine
 import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
 import com.metrolist.shared.deviceconnect.DeviceConnectControllerClock
 import com.metrolist.shared.equalizer.AudioSpectrumMeter
@@ -1189,7 +1190,10 @@ class ExoPlaybackPlayer(
                     snapshotFlow {
                         (Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled) to
                             if (Settings.shared.automixEnabled) {
-                                (Settings.shared.automixTransitionBars * 2.5f).coerceIn(8f, 28f)
+                                (Settings.shared.automixTransitionBars * 2.5f).coerceIn(
+                                    8f,
+                                    AutomixEngine.MAX_TRANSITION_DURATION_SECONDS.toFloat(),
+                                )
                             } else {
                                 Settings.shared.crossfadeDuration
                             }
