@@ -1191,7 +1191,16 @@ class ExoPlaybackPlayer(
                     _playbackSpeed,
                 ) { playing, wantsPlayback, state, visible, speed ->
                     Triple(shouldSamplePlaybackProgress(playing, wantsPlayback, state), visible, speed)
-                }.combine(snapshotFlow { Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration }) { playback, crossfade ->
+                }.combine(
+                    snapshotFlow {
+                        val xfadeEnabled = Settings.shared.crossfadeEnabled
+                        val xfadeDur = Settings.shared.crossfadeDuration
+                        val automixOn = Settings.shared.automixEnabled
+                        val automixDur = Settings.shared.automixDurationSeconds
+                        (xfadeEnabled || automixOn) to
+                            if (automixOn) maxOf(xfadeDur, automixDur) else xfadeDur
+                    },
+                ) { playback, crossfade ->
                     playback to crossfade
                 }.combine(sleepingForOffloadState) { state, sleeping ->
                     state to sleeping

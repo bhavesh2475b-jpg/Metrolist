@@ -6108,10 +6108,13 @@
     <string name="automix_crossfade_fallback">Crossfade fallback</string>
     <string name="automix_crossfade_fallback_desc">Use standard crossfade when beat analysis is unavailable or low confidence</string>
     <string name="automix_status_on">Automix on</string>
-    <string name="automix_status_preparing">Automix preparing</string>
-    <string name="automix_status_ready">Automix ready</string>
-    <string name="automix_status_mixing">Automix mixing</string>
-    <string name="automix_status_fallback">Automix fallback</string>
+    <string name="automix_status_analyzing_outgoing">Analyzing outgoing track</string>
+    <string name="automix_status_analyzing_incoming">Analyzing incoming track</string>
+    <string name="automix_status_preparing_transition">Preparing DJ transition</string>
+    <string name="automix_status_dj_active">DJ transition active</string>
+    <string name="automix_status_fallback_active">Fallback crossfade active</string>
+    <string name="automix_status_analysis_unavailable">Analysis unavailable</string>
+    <string name="automix_status_transition_failed">Transition failed</string>
     <string name="automix_status_bypassed">Automix bypassed</string>
     <!-- Translators: %1$s is the Automix status label and %2$s is the incoming song title. -->
     <string name="automix_status_with_track">%1$s · Next: %2$s</string>

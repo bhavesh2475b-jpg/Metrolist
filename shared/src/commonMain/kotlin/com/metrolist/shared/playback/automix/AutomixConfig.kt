@@ -15,14 +15,18 @@ enum class AutomixMixStyle {
 
 /**
  * Runtime status displayed in the Now Playing Automix indicator.
+ * Distinct states ensure fallback crossfades are never misrepresented as beatmatched DJ mixes.
  */
 enum class AutomixStatus {
     DISABLED,
     IDLE,
-    PREPARING,
-    READY,
-    MIXING,
-    FALLBACK,
+    ANALYZING_OUTGOING,
+    ANALYZING_INCOMING,
+    PREPARING_TRANSITION,
+    DJ_TRANSITION_ACTIVE,
+    FALLBACK_CROSSFADE_ACTIVE,
+    ANALYSIS_UNAVAILABLE,
+    TRANSITION_FAILED,
     BYPASSED,
 }
 

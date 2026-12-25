@@ -22,12 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.automix_status_analysis_unavailable
+import com.metrolist.shared.generated.resources.automix_status_analyzing_incoming
+import com.metrolist.shared.generated.resources.automix_status_analyzing_outgoing
 import com.metrolist.shared.generated.resources.automix_status_bypassed
-import com.metrolist.shared.generated.resources.automix_status_fallback
-import com.metrolist.shared.generated.resources.automix_status_mixing
+import com.metrolist.shared.generated.resources.automix_status_dj_active
+import com.metrolist.shared.generated.resources.automix_status_fallback_active
 import com.metrolist.shared.generated.resources.automix_status_on
-import com.metrolist.shared.generated.resources.automix_status_preparing
-import com.metrolist.shared.generated.resources.automix_status_ready
+import com.metrolist.shared.generated.resources.automix_status_preparing_transition
+import com.metrolist.shared.generated.resources.automix_status_transition_failed
 import com.metrolist.shared.generated.resources.automix_status_with_track
 import com.metrolist.shared.playback.automix.AutomixStatus
 import com.metrolist.shared.playback.automix.AutomixUiState
@@ -36,8 +39,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Compact Material 3 Expressive status pill shown on the Now Playing screen
- * only while Automix is enabled. Displays current preparation/mixing status,
- * incoming track title when available, and live transition progress.
+ * only while Automix is enabled. Clearly distinguishes real DJ transitions
+ * from fallback crossfades, analysis states, and failures.
  */
 @Composable
 fun AutomixStatusIndicator(
@@ -54,10 +57,13 @@ fun AutomixStatusIndicator(
             stringResource(
                 when (state.status) {
                     AutomixStatus.DISABLED, AutomixStatus.IDLE -> Res.string.automix_status_on
-                    AutomixStatus.PREPARING -> Res.string.automix_status_preparing
-                    AutomixStatus.READY -> Res.string.automix_status_ready
-                    AutomixStatus.MIXING -> Res.string.automix_status_mixing
-                    AutomixStatus.FALLBACK -> Res.string.automix_status_fallback
+                    AutomixStatus.ANALYZING_OUTGOING -> Res.string.automix_status_analyzing_outgoing
+                    AutomixStatus.ANALYZING_INCOMING -> Res.string.automix_status_analyzing_incoming
+                    AutomixStatus.PREPARING_TRANSITION -> Res.string.automix_status_preparing_transition
+                    AutomixStatus.DJ_TRANSITION_ACTIVE -> Res.string.automix_status_dj_active
+                    AutomixStatus.FALLBACK_CROSSFADE_ACTIVE -> Res.string.automix_status_fallback_active
+                    AutomixStatus.ANALYSIS_UNAVAILABLE -> Res.string.automix_status_analysis_unavailable
+                    AutomixStatus.TRANSITION_FAILED -> Res.string.automix_status_transition_failed
                     AutomixStatus.BYPASSED -> Res.string.automix_status_bypassed
                 },
             )
@@ -67,18 +73,22 @@ fun AutomixStatusIndicator(
             } else {
                 statusLabel
             }
-        val isMixing = state.status == AutomixStatus.MIXING
+        val isActiveTransition =
+            state.status == AutomixStatus.DJ_TRANSITION_ACTIVE ||
+                state.status == AutomixStatus.FALLBACK_CROSSFADE_ACTIVE
         val containerColor =
-            if (isMixing) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+            when (state.status) {
+                AutomixStatus.DJ_TRANSITION_ACTIVE -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)
+                AutomixStatus.FALLBACK_CROSSFADE_ACTIVE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.88f)
+                AutomixStatus.TRANSITION_FAILED -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
             }
         val contentColor =
-            if (isMixing) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
+            when (state.status) {
+                AutomixStatus.DJ_TRANSITION_ACTIVE -> MaterialTheme.colorScheme.onPrimaryContainer
+                AutomixStatus.FALLBACK_CROSSFADE_ACTIVE -> MaterialTheme.colorScheme.onSecondaryContainer
+                AutomixStatus.TRANSITION_FAILED -> MaterialTheme.colorScheme.onErrorContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
 
         Surface(
@@ -106,7 +116,7 @@ fun AutomixStatusIndicator(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (isMixing) {
+                if (isActiveTransition) {
                     LinearProgressIndicator(
                         progress = { state.progress.coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(3.dp),

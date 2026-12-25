@@ -262,7 +262,7 @@ class AndroidAutomixCoordinatorIntegrationTest {
             // Enable Automix with BPM matching & fallback on.
             config = AutomixConfig(enabled = true, mixStyle = AutomixMixStyle.BEATMATCH)
             coordinator.updateIncomingMetadata(title = "Track B", artist = "Artist B")
-            assertEquals(AutomixStatus.PREPARING, coordinator.uiState.value.status)
+            assertEquals(AutomixStatus.ANALYZING_INCOMING, coordinator.uiState.value.status)
             assertEquals("Track B", coordinator.uiState.value.incomingTitle)
 
             coordinator.onQueueChanged(
@@ -274,8 +274,8 @@ class AndroidAutomixCoordinatorIntegrationTest {
             advanceUntilIdle()
             testScheduler.runCurrent()
             assertEquals(
-                "Expected READY after analysis completed (candidate=${coordinator.transitionCandidate.value})",
-                AutomixStatus.READY,
+                "Expected PREPARING_TRANSITION after analysis completed (candidate=${coordinator.transitionCandidate.value})",
+                AutomixStatus.PREPARING_TRANSITION,
                 coordinator.uiState.value.status,
             )
 
@@ -292,10 +292,30 @@ class AndroidAutomixCoordinatorIntegrationTest {
             config = config.copy(djEqEnabled = false)
             assertEquals(DualDeckEqState.IDENTITY, coordinator.eqStateAt(matchedPlan, 0.2f))
 
-            // Mixing progress updates UI state cleanly.
-            coordinator.updateMixingProgress(0.45f, title = "Track B", artist = "Artist B", transitionType = matchedPlan.type)
-            assertEquals(AutomixStatus.MIXING, coordinator.uiState.value.status)
+            // Verified DJ transition reports DJ_TRANSITION_ACTIVE (distinct from fallback).
+            coordinator.updateMixingProgress(
+                0.45f,
+                title = "Track B",
+                artist = "Artist B",
+                transitionType = matchedPlan.type,
+                verifiedDjTransition = true,
+            )
+            assertEquals(AutomixStatus.DJ_TRANSITION_ACTIVE, coordinator.uiState.value.status)
             assertEquals(0.45f, coordinator.uiState.value.progress, 1e-4f)
+
+            // Unverified fallback transition reports FALLBACK_CROSSFADE_ACTIVE (never misrepresented as DJ mix).
+            coordinator.updateMixingProgress(
+                0.55f,
+                title = "Track B",
+                artist = "Artist B",
+                transitionType = TransitionType.STANDARD_CROSSFADE,
+                verifiedDjTransition = false,
+            )
+            assertEquals(AutomixStatus.FALLBACK_CROSSFADE_ACTIVE, coordinator.uiState.value.status)
+
+            // Failed transition reports TRANSITION_FAILED cleanly.
+            coordinator.markTransitionFailed("incoming_render_timeout")
+            assertEquals(AutomixStatus.TRANSITION_FAILED, coordinator.uiState.value.status)
 
             // Disabling crossfade fallback blocks fallback when no verified plan matches.
             config = config.copy(crossfadeFallbackEnabled = false)

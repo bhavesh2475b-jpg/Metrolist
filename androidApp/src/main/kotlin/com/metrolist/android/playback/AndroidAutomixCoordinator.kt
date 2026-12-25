@@ -29,15 +29,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * End-to-end coordinator connecting Metrolist's Phase 1–3C Automix components
+ * End-to-end coordinator connecting Metrolist's Phase 1–4B Automix components
  * to the Android transition pipeline and Now Playing UI status.
  *
  * Guarantees:
  * - No-op when Automix is disabled, casting is active, or remote playback is locked.
  * - Never executes duplicate transitions for the same `(instanceId, incomingSongId)` pair.
- * - Respects live [AutomixConfig] changes (duration, mix style, BPM match, DJ EQ, bass swap, fallback).
- * - Triggers fallback early crossfade whenever Automix is enabled and `crossfadeFallbackEnabled` is true,
- *   without requiring the separate normal Crossfade switch to also be enabled.
+ * - Respects live [AutomixConfig] changes without restarting playback.
+ * - Clearly distinguishes verified `BEATMATCH_EQ_SWAP` DJ transitions from `FALLBACK_CROSSFADE`.
+ * - Triggers audible fallback crossfade whenever Automix is enabled and `crossfadeFallbackEnabled`
+ *   is true, without requiring the separate normal Crossfade switch to also be enabled.
  */
 internal class AndroidAutomixCoordinator(
     private val scope: CoroutineScope,
@@ -53,7 +54,7 @@ internal class AndroidAutomixCoordinator(
         try {
             Log.i(tag, msg)
         } catch (_: RuntimeException) {
-            // Ignored in plain JVM unit tests where android.util.Log is unmocked.
+            // Ignored in plain JVM unit tests.
         }
     },
 ) {
@@ -80,6 +81,8 @@ internal class AndroidAutomixCoordinator(
 
     @Volatile private var activeTransitionKey: Pair<Long, String>? = null
     @Volatile private var isMixing = false
+    @Volatile private var isVerifiedMix = false
+    @Volatile private var transitionFailed = false
     @Volatile private var mixingProgress = 0f
     @Volatile private var mixingTransitionType: TransitionType? = null
     @Volatile private var incomingTitle: String? = null
@@ -94,7 +97,7 @@ internal class AndroidAutomixCoordinator(
 
     fun start() {
         val config = currentConfig()
-        logger("AUTOMIX_COORDINATOR", "start() entered active=${isAutomixActive()} casting=${isCasting()} remoteLocked=${isRemoteLocked()}")
+        logger("AUTOMIX_COORDINATOR", "pcm_capture_started active=${isAutomixActive()} casting=${isCasting()} remoteLocked=${isRemoteLocked()}")
         logConfigIfChanged(config, "coordinator_start")
         lookahead.startObserving()
         candidateObserverJob?.cancel()
@@ -105,9 +108,15 @@ internal class AndroidAutomixCoordinator(
                         val key = "${candidate.outgoingSongId}->${candidate.incomingSongId}:${candidate.isVerifiedPlan}:${candidate.plan.type}"
                         if (key != lastLoggedCandidateKey) {
                             lastLoggedCandidateKey = key
+                            val event =
+                                if (candidate.isVerifiedPlan && candidate.plan.type == TransitionType.BEATMATCH_EQ_SWAP) {
+                                    "transition_plan_created"
+                                } else {
+                                    "fallback_plan_created"
+                                }
                             logger(
                                 "AUTOMIX_PLANNER",
-                                "candidate out=${candidate.outgoingSongId} in=${candidate.incomingSongId} " +
+                                "$event out=${candidate.outgoingSongId} in=${candidate.incomingSongId} " +
                                     "verified=${candidate.isVerifiedPlan} type=${candidate.plan.type} " +
                                     "conf=${candidate.plan.confidence} cueOutMs=${candidate.plan.outgoingCueMs} " +
                                     "cueInMs=${candidate.plan.incomingCueMs} durMs=${candidate.plan.transitionDurationMs} " +
@@ -122,12 +131,13 @@ internal class AndroidAutomixCoordinator(
     }
 
     fun stop() {
-        logger("AUTOMIX_COORDINATOR", "stop() entered")
         candidateObserverJob?.cancel()
         candidateObserverJob = null
         lookahead.stopObserving()
         activeTransitionKey = null
         isMixing = false
+        isVerifiedMix = false
+        transitionFailed = false
         mixingProgress = 0f
         mixingTransitionType = null
         incomingTitle = null
@@ -166,14 +176,29 @@ internal class AndroidAutomixCoordinator(
         refreshUiState()
     }
 
+    fun markTransitionFailed(reason: String) {
+        logger("AUTOMIX_TRANSITION", "transition_aborted reason=$reason")
+        activeTransitionKey = null
+        isMixing = false
+        isVerifiedMix = false
+        transitionFailed = true
+        mixingProgress = 0f
+        mixingTransitionType = null
+        lastMeasuredDriftMs = null
+        refreshUiState()
+    }
+
     fun updateMixingProgress(
         progress: Float,
         title: String? = incomingTitle,
         artist: String? = incomingArtist,
         transitionType: TransitionType? = mixingTransitionType,
+        verifiedDjTransition: Boolean = isVerifiedMix,
     ) {
         if (!isAutomixActive()) return
         isMixing = true
+        isVerifiedMix = verifiedDjTransition && transitionType == TransitionType.BEATMATCH_EQ_SWAP
+        transitionFailed = false
         mixingProgress = progress.coerceIn(0f, 1f)
         incomingTitle = title
         incomingArtist = artist
@@ -196,12 +221,16 @@ internal class AndroidAutomixCoordinator(
             clearTransition()
             return
         }
+        transitionFailed = false
         logger(
             "AUTOMIX_QUEUE",
             "lookahead_update size=${snapshot.entries.size} idx=${snapshot.currentIndex} " +
                 "current=$currentId next=$nextId repeat=${snapshot.repeatMode} " +
                 "shuffle=${snapshot.shuffleEnabled} stopAfter=${snapshot.stopAfterCurrentSong}",
         )
+        if (nextId != null) {
+            logger("AUTOMIX_ANALYSIS", "incoming_analysis_started trackId=$nextId")
+        }
         lookahead.onQueueUpdated(snapshot)
         refreshUiState()
     }
@@ -241,6 +270,18 @@ internal class AndroidAutomixCoordinator(
         val candidate = transitionCandidate.value ?: return null
         if (candidate.outgoingSongId != outgoingSongId || candidate.incomingSongId != incomingSongId) return null
         return candidate.plan
+    }
+
+    fun isVerifiedPlanFor(
+        outgoingSongId: String?,
+        incomingSongId: String?,
+    ): Boolean {
+        val candidate = transitionCandidate.value ?: return false
+        return isAutomixActive() &&
+            candidate.isVerifiedPlan &&
+            candidate.outgoingSongId == outgoingSongId &&
+            candidate.incomingSongId == incomingSongId &&
+            candidate.plan.type == TransitionType.BEATMATCH_EQ_SWAP
     }
 
     /**
@@ -299,7 +340,7 @@ internal class AndroidAutomixCoordinator(
             if (trigger) {
                 logger(
                     "AUTOMIX_TRANSITION",
-                    "trigger_verified out=$outgoingSongId in=$incomingSongId posMs=$outgoingPositionMs " +
+                    "transition_plan_created trigger=verified out=$outgoingSongId in=$incomingSongId posMs=$outgoingPositionMs " +
                         "durMs=$outgoingDurationMs cueOutMs=${plan.outgoingCueMs} type=${plan.type}",
                 )
             }
@@ -327,7 +368,7 @@ internal class AndroidAutomixCoordinator(
         if (trigger) {
             logger(
                 "AUTOMIX_TRANSITION",
-                "trigger_fallback out=$outgoingSongId in=$incomingSongId posMs=$outgoingPositionMs " +
+                "fallback_plan_created trigger=fallback out=$outgoingSongId in=$incomingSongId posMs=$outgoingPositionMs " +
                     "durMs=$outgoingDurationMs remainingMs=$remainingMs fallbackDurMs=$effectiveFallbackDurationMs " +
                     "reason=${if (plan == null) "no_plan" else "plan_unverified"}",
             )
@@ -345,22 +386,27 @@ internal class AndroidAutomixCoordinator(
     ): Boolean {
         val key = instanceId to incomingSongId
         if (activeTransitionKey == key) {
-            logger("AUTOMIX_TRANSITION", "blocked reason=duplicate_guard instanceId=$instanceId in=$incomingSongId")
+            logger("AUTOMIX_TRANSITION", "transition_aborted reason=duplicate_guard instanceId=$instanceId in=$incomingSongId")
             return false
         }
         activeTransitionKey = key
+        transitionFailed = false
         lastMeasuredDriftMs = null
-        logger("AUTOMIX_TRANSITION", "begin instanceId=$instanceId in=$incomingSongId")
+        logger("AUTOMIX_TRANSITION", "incoming_player_prepared instanceId=$instanceId in=$incomingSongId")
         return true
     }
 
     @Synchronized
-    fun clearTransition() {
+    fun clearTransition(completed: Boolean = false) {
         if (activeTransitionKey != null || isMixing) {
-            logger("AUTOMIX_TRANSITION", "cleared activeKey=$activeTransitionKey wasMixing=$isMixing")
+            logger(
+                "AUTOMIX_TRANSITION",
+                "${if (completed) "transition_completed" else "transition_aborted"} activeKey=$activeTransitionKey wasMixing=$isMixing",
+            )
         }
         activeTransitionKey = null
         isMixing = false
+        isVerifiedMix = false
         mixingProgress = 0f
         mixingTransitionType = null
         lastMeasuredDriftMs = null
@@ -432,10 +478,16 @@ internal class AndroidAutomixCoordinator(
             when {
                 !config.enabled -> AutomixStatus.DISABLED
                 isCasting() || isRemoteLocked() -> AutomixStatus.BYPASSED
-                isMixing -> AutomixStatus.MIXING
-                candidate != null && candidate.isVerifiedPlan -> AutomixStatus.READY
-                candidate != null && !candidate.isVerifiedPlan -> AutomixStatus.FALLBACK
-                incomingTitle != null -> AutomixStatus.PREPARING
+                transitionFailed -> AutomixStatus.TRANSITION_FAILED
+                isMixing && isVerifiedMix -> AutomixStatus.DJ_TRANSITION_ACTIVE
+                isMixing -> AutomixStatus.FALLBACK_CROSSFADE_ACTIVE
+                candidate != null && candidate.isVerifiedPlan && candidate.plan.type == TransitionType.BEATMATCH_EQ_SWAP ->
+                    AutomixStatus.PREPARING_TRANSITION
+                candidate != null && !candidate.isVerifiedPlan && candidate.incomingStatus != null ->
+                    AutomixStatus.ANALYSIS_UNAVAILABLE
+                candidate != null && candidate.outgoingStatus == null && incomingTitle != null ->
+                    AutomixStatus.ANALYZING_OUTGOING
+                incomingTitle != null -> AutomixStatus.ANALYZING_INCOMING
                 else -> AutomixStatus.IDLE
             }
         if (status != lastLoggedStatus) {

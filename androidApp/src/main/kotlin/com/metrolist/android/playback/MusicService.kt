@@ -729,6 +729,7 @@ class MusicService :
             )
         transitions =
             AndroidQueueTransitions(
+                context = this,
                 player = player,
                 scope = serviceScope,
                 audioCacheManager = audioCacheManager,
