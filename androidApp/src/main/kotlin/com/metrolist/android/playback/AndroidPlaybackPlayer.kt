@@ -126,6 +126,7 @@ interface AndroidPlaybackPlayer {
         bandGains: AutomixBandGains,
         beatDelaySeconds: Double,
         incomingRate: Float,
+        recordLoopBuffer: Boolean = false,
     ) {}
 
     fun clearAutomixStage() {}

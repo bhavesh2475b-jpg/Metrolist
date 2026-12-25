@@ -12,6 +12,13 @@ enum class AutomixTransitionMode {
     STEM_AWARE,
     SMOOTH_BLEND,
     PHRASE_CUT,
+    VOCAL_HANDOFF,
+    ECHO_OUT,
+    LOOP_MIX,
+    LOOP_ROLL,
+    REVERB_WASH,
+    REWIND_WASH,
+    FADE_TO_FAR,
 }
 
 enum class AutomixTempoSource {
@@ -145,6 +152,12 @@ data class AutomixBandGains(
     val outgoingDarkness: Float = 0f,
     val incomingLowReveal: Float = 0f,
     val echoSend: Float = 0f,
+    val echoFeedback: Float = 0f,
+    val reverbSend: Float = 0f,
+    val lowPassMix: Float = 0f,
+    val loopAmount: Float = 0f,
+    val loopBeatFraction: Float = 1f,
+    val rewindAmount: Float = 0f,
     val loudnessGain: Float = 1f,
 )
 

@@ -792,8 +792,19 @@ internal class AndroidQueueTransitions(
                             player.clearAutomixStage()
                             player.setCrossfadeProgress(progress, endPositionMs - startPositionMs)
                         } else {
-                            val beatDelaySeconds = 60.0 / automixReport.outgoingEstimatedBpm.coerceIn(65.0, 175.0)
-                            player.setAutomixStage(gains, beatDelaySeconds, incomingRate)
+                            val safeBpm =
+                                if (automixReport.outgoingEstimatedBpm > 0.0) {
+                                    automixReport.outgoingEstimatedBpm.coerceIn(65.0, 175.0)
+                                } else {
+                                    120.0
+                                }
+                            val beatDelaySeconds = 60.0 / safeBpm
+                            player.setAutomixStage(
+                                bandGains = gains,
+                                beatDelaySeconds = beatDelaySeconds,
+                                incomingRate = incomingRate,
+                                recordLoopBuffer = AutomixEngine.usesLoopBuffer(automixReport.mode),
+                            )
                         }
                         AutomixAnalysisStore.updateTransition(
                             progress = progress,

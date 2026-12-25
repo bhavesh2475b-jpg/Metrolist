@@ -31,6 +31,13 @@ internal class AutomixAudioProcessor : BaseAudioProcessor() {
         val highGain: Float = 1f,
         val loudnessGain: Float = 1f,
         val echoSend: Float = 0f,
+        val echoFeedback: Float = 0f,
+        val reverbSend: Float = 0f,
+        val lowPassMix: Float = 0f,
+        val loopAmount: Float = 0f,
+        val loopBeatFraction: Float = 1f,
+        val rewindAmount: Float = 0f,
+        val recordLoopBuffer: Boolean = false,
         val beatDelaySeconds: Double = 0.5,
     )
 
@@ -132,6 +139,13 @@ internal class AutomixAudioProcessor : BaseAudioProcessor() {
                 targetEchoSend = stage.echoSend,
                 beatDelaySamples = beatDelaySamples,
                 collector = collector.takeIf { capturing },
+                targetEchoFeedback = stage.echoFeedback,
+                targetReverbSend = stage.reverbSend,
+                targetLowPassMix = stage.lowPassMix,
+                targetLoopAmount = stage.loopAmount,
+                loopBeatFraction = stage.loopBeatFraction,
+                targetRewindAmount = stage.rewindAmount,
+                recordLoopBuffer = stage.recordLoopBuffer,
             )
             val output = replaceOutputBuffer(size)
             output.asShortBuffer().put(samples, 0, count)

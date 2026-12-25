@@ -312,12 +312,40 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                             stringResource(Res.string.automix_mode_stem_aware),
                         ),
                         SettingsChoice(
-                            AutomixTransitionMode.SMOOTH_BLEND.name,
-                            stringResource(Res.string.automix_mode_smooth_blend),
+                            AutomixTransitionMode.VOCAL_HANDOFF.name,
+                            stringResource(Res.string.automix_mode_vocal_handoff),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.LOOP_MIX.name,
+                            stringResource(Res.string.automix_mode_loop_mix),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.LOOP_ROLL.name,
+                            stringResource(Res.string.automix_mode_loop_roll),
                         ),
                         SettingsChoice(
                             AutomixTransitionMode.PHRASE_CUT.name,
                             stringResource(Res.string.automix_mode_phrase_cut),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.ECHO_OUT.name,
+                            stringResource(Res.string.automix_mode_echo_out),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.REVERB_WASH.name,
+                            stringResource(Res.string.automix_mode_reverb_wash),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.REWIND_WASH.name,
+                            stringResource(Res.string.automix_mode_rewind_wash),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.FADE_TO_FAR.name,
+                            stringResource(Res.string.automix_mode_fade_to_far),
+                        ),
+                        SettingsChoice(
+                            AutomixTransitionMode.SMOOTH_BLEND.name,
+                            stringResource(Res.string.automix_mode_smooth_blend),
                         ),
                     )
                 // Grouped into SettingsPageId.AUTOMIX subpage via SettingsOrganization.

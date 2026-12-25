@@ -6214,4 +6214,15 @@
     <string name="automix_reason_awaiting">Waiting for analysis</string>
     <string name="automix_reason_manual">Manual selection</string>
     <string name="automix_percent_value">%1$d%%</string>
+    <string name="automix_mode_vocal_handoff">Vocal handoff</string>
+    <string name="automix_mode_echo_out">Echo out</string>
+    <string name="automix_mode_loop_mix">Loop mix</string>
+    <string name="automix_mode_loop_roll">Loop roll</string>
+    <string name="automix_mode_reverb_wash">Reverb wash</string>
+    <string name="automix_mode_rewind_wash">Rewind wash</string>
+    <string name="automix_mode_fade_to_far">Fade to far</string>
+    <string name="automix_reason_close_loop">Close tempo beat loop</string>
+    <string name="automix_reason_wide_echo">Wide tempo echo blend</string>
+    <string name="automix_reason_wide_wash">Large tempo difference wash</string>
+    <string name="automix_reason_low_conf_fade">Soft rhythm distant fade</string>
 </resources>

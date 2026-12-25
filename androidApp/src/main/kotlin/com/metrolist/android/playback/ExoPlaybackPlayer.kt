@@ -2420,6 +2420,7 @@ class ExoPlaybackPlayer(
         bandGains: AutomixBandGains,
         beatDelaySeconds: Double,
         incomingRate: Float,
+        recordLoopBuffer: Boolean,
     ) {
         val tail = fadingOut
         val outgoing = tail?.player ?: exo
@@ -2441,6 +2442,13 @@ class ExoPlaybackPlayer(
                 highGain = bandGains.outgoingHigh,
                 loudnessGain = bandGains.loudnessGain,
                 echoSend = bandGains.echoSend,
+                echoFeedback = bandGains.echoFeedback,
+                reverbSend = bandGains.reverbSend,
+                lowPassMix = bandGains.lowPassMix,
+                loopAmount = bandGains.loopAmount,
+                loopBeatFraction = bandGains.loopBeatFraction,
+                rewindAmount = bandGains.rewindAmount,
+                recordLoopBuffer = recordLoopBuffer,
                 beatDelaySeconds = beatDelaySeconds,
             )
         if (incoming != null) {

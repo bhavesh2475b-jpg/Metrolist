@@ -102,9 +102,16 @@ import com.metrolist.shared.generated.resources.automix_legend_in
 import com.metrolist.shared.generated.resources.automix_legend_out
 import com.metrolist.shared.generated.resources.automix_legend_vocal
 import com.metrolist.shared.generated.resources.automix_mode_auto
+import com.metrolist.shared.generated.resources.automix_mode_echo_out
+import com.metrolist.shared.generated.resources.automix_mode_fade_to_far
+import com.metrolist.shared.generated.resources.automix_mode_loop_mix
+import com.metrolist.shared.generated.resources.automix_mode_loop_roll
 import com.metrolist.shared.generated.resources.automix_mode_phrase_cut
+import com.metrolist.shared.generated.resources.automix_mode_reverb_wash
+import com.metrolist.shared.generated.resources.automix_mode_rewind_wash
 import com.metrolist.shared.generated.resources.automix_mode_smooth_blend
 import com.metrolist.shared.generated.resources.automix_mode_stem_aware
+import com.metrolist.shared.generated.resources.automix_mode_vocal_handoff
 import com.metrolist.shared.generated.resources.automix_no_pair
 import com.metrolist.shared.generated.resources.automix_note_dsp
 import com.metrolist.shared.generated.resources.automix_percent_value
@@ -112,11 +119,13 @@ import com.metrolist.shared.generated.resources.automix_rate_value
 import com.metrolist.shared.generated.resources.automix_raw_json
 import com.metrolist.shared.generated.resources.automix_reanalyze
 import com.metrolist.shared.generated.resources.automix_reason_awaiting
-import com.metrolist.shared.generated.resources.automix_reason_low_conf
+import com.metrolist.shared.generated.resources.automix_reason_close_loop
+import com.metrolist.shared.generated.resources.automix_reason_low_conf_fade
 import com.metrolist.shared.generated.resources.automix_reason_manual
 import com.metrolist.shared.generated.resources.automix_reason_matched
 import com.metrolist.shared.generated.resources.automix_reason_phrase
-import com.metrolist.shared.generated.resources.automix_reason_wide
+import com.metrolist.shared.generated.resources.automix_reason_wide_echo
+import com.metrolist.shared.generated.resources.automix_reason_wide_wash
 import com.metrolist.shared.generated.resources.automix_source_captured
 import com.metrolist.shared.generated.resources.automix_source_estimated
 import com.metrolist.shared.generated.resources.automix_source_live
@@ -657,17 +666,26 @@ private fun modeLabel(mode: AutomixTransitionMode): String =
     when (mode) {
         AutomixTransitionMode.AUTO -> stringResource(Res.string.automix_mode_auto)
         AutomixTransitionMode.STEM_AWARE -> stringResource(Res.string.automix_mode_stem_aware)
-        AutomixTransitionMode.SMOOTH_BLEND -> stringResource(Res.string.automix_mode_smooth_blend)
+        AutomixTransitionMode.VOCAL_HANDOFF -> stringResource(Res.string.automix_mode_vocal_handoff)
+        AutomixTransitionMode.LOOP_MIX -> stringResource(Res.string.automix_mode_loop_mix)
+        AutomixTransitionMode.LOOP_ROLL -> stringResource(Res.string.automix_mode_loop_roll)
         AutomixTransitionMode.PHRASE_CUT -> stringResource(Res.string.automix_mode_phrase_cut)
+        AutomixTransitionMode.ECHO_OUT -> stringResource(Res.string.automix_mode_echo_out)
+        AutomixTransitionMode.REVERB_WASH -> stringResource(Res.string.automix_mode_reverb_wash)
+        AutomixTransitionMode.REWIND_WASH -> stringResource(Res.string.automix_mode_rewind_wash)
+        AutomixTransitionMode.FADE_TO_FAR -> stringResource(Res.string.automix_mode_fade_to_far)
+        AutomixTransitionMode.SMOOTH_BLEND -> stringResource(Res.string.automix_mode_smooth_blend)
     }
 
 @Composable
 private fun selectionReasonLabel(reason: String): String =
     when (reason) {
         "matched_tempo_beat" -> stringResource(Res.string.automix_reason_matched)
+        "close_tempo_loop" -> stringResource(Res.string.automix_reason_close_loop)
         "moderate_tempo_phrase" -> stringResource(Res.string.automix_reason_phrase)
-        "wide_tempo_smooth" -> stringResource(Res.string.automix_reason_wide)
-        "low_rhythm_confidence" -> stringResource(Res.string.automix_reason_low_conf)
+        "wide_tempo_echo" -> stringResource(Res.string.automix_reason_wide_echo)
+        "wide_tempo_wash" -> stringResource(Res.string.automix_reason_wide_wash)
+        "low_rhythm_fade_far" -> stringResource(Res.string.automix_reason_low_conf_fade)
         "awaiting_analysis" -> stringResource(Res.string.automix_reason_awaiting)
         else -> stringResource(Res.string.automix_reason_manual)
     }
