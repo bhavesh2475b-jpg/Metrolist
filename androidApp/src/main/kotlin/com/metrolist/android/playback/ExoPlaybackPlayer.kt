@@ -420,6 +420,7 @@ class ExoPlaybackPlayer(
     private val silenceSupport = mutableMapOf<ExoPlayer, SilenceSkippingSupport>()
     private val normalizationProcessors = WeakHashMap<ExoPlayer, NormalizationAudioProcessor>()
     private val automixEqProcessors = WeakHashMap<ExoPlayer, AutomixEqAudioProcessor>()
+    private val automixPcmTaps = WeakHashMap<ExoPlayer, AutomixPcmTapAudioProcessor>()
     @Volatile private var activeAutomixPlan: TransitionPlan? = null
     private val audioTrackConfigurations = WeakHashMap<ExoPlayer, AudioTrackConfig>()
     private val playerInstanceIds = WeakHashMap<Player, Long>()
@@ -455,6 +456,7 @@ class ExoPlaybackPlayer(
     ): ExoPlayer {
         val normalization = NormalizationAudioProcessor { it.normalizationGain().coerceAtLeast(1f) }
         val automixEq = AutomixEqAudioProcessor()
+        val automixPcmTap = AutomixPcmTapAudioProcessor(playerRole = role.name)
         lateinit var createdPlayer: ExoPlayer
         var routeObserved = false
         val silence =
@@ -462,6 +464,7 @@ class ExoPlaybackPlayer(
                 context,
                 normalization,
                 automixEq,
+                automixPcmTap,
                 onAudioOutputEvent = { event, details ->
                     scope.launch {
                         recordPlaybackState(
@@ -509,6 +512,7 @@ class ExoPlaybackPlayer(
                     }
                 normalizationProcessors[this] = normalization
                 automixEqProcessors[this] = automixEq
+                automixPcmTaps[this] = automixPcmTap
                 silenceSupport[this] = silence
                 silence.attach(this)
                 val player = this
@@ -2245,6 +2249,10 @@ class ExoPlaybackPlayer(
                 setPlaybackParameters(candidate, currentTempoPitch())
                 candidate.setPreferredAudioDevice(preferredAudioDevice)
                 nextPlayer = candidate
+                automixPcmTaps[candidate]?.let { tap ->
+                    tap.activeTrackId = token.queueSongId
+                    tap.captureEnabled = Settings.shared.automixEnabled && !isCasting()
+                }
                 nextAudioSource = candidateAudioSource
                 nextVideoSource = candidateVideoSource
                 nextMediaSource = mediaSource
@@ -2417,6 +2425,20 @@ class ExoPlaybackPlayer(
             }
         }
         fadingOut?.let { automixEqProcessors[it.player]?.targetGains = DjEqGains.IDENTITY }
+        syncAutomixCapture(_currentSong.value?.id)
+    }
+
+    override fun syncAutomixCapture(outgoingSongId: String?) {
+        val enabled = Settings.shared.automixEnabled && !isCasting()
+        automixPcmTaps[exo]?.let { tap ->
+            tap.activeTrackId = outgoingSongId ?: _currentSong.value?.id
+            tap.captureEnabled = enabled
+        }
+        nextPlayer?.let { candidate ->
+            automixPcmTaps[candidate]?.let { tap ->
+                tap.captureEnabled = enabled
+            }
+        }
     }
 
     override fun setCrossfadeProgress(

@@ -130,6 +130,8 @@ interface AndroidPlaybackPlayer {
 
     fun resetAutomixState() {}
 
+    fun syncAutomixCapture(outgoingSongId: String?) {}
+
     fun startNextPlayback(): Boolean
 
     fun holdNextPlaybackAtStart()

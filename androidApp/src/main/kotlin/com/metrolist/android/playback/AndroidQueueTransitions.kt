@@ -108,7 +108,30 @@ internal class AndroidQueueTransitions(
     internal val automixCoordinator =
         AndroidAutomixCoordinator(
             scope = scope,
-            pcmProvider = AndroidAutomixPcmProvider(),
+            pcmProvider =
+                AndroidAutomixPcmProvider(
+                    partialWindowPcm = { trackId, expectedDurationMs ->
+                        when (val result = AutomixPcmCaptureStore.shared.snapshot(trackId, expectedTrackDurationMs = expectedDurationMs)) {
+                            is AutomixPcmCaptureStore.CaptureResult.Hit -> {
+                                Log.i(
+                                    "AUTOMIX_ANALYSIS",
+                                    "live_tap_hit trackId=$trackId role=${result.playerRole} " +
+                                        "capturedMs=${result.capturedDurationMs} sr=${result.source.sampleRateHz} " +
+                                        "coverage=${result.source.coverage}",
+                                )
+                                result.source
+                            }
+                            is AutomixPcmCaptureStore.CaptureResult.Miss -> {
+                                Log.i(
+                                    "AUTOMIX_ANALYSIS",
+                                    "live_tap_miss trackId=$trackId reason=${result.reason} " +
+                                        "samples=${result.capturedSamples} sr=${result.sampleRateHz} role=${result.playerRole}",
+                                )
+                                null
+                            }
+                        }
+                    },
+                ),
             automixEnabled = { Settings.shared.automixEnabled },
             isRemoteLocked = { AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked },
             configProvider = {
@@ -191,6 +214,7 @@ internal class AndroidQueueTransitions(
                 )
             }.distinctUntilChanged()
                 .collectLatest { (_, nextSong, snapshot) ->
+                    player.syncAutomixCapture(player.currentSong.value?.id)
                     automixCoordinator.updateIncomingMetadata(
                         title = nextSong?.title,
                         artist = nextSong?.artists?.joinToString(", ") { it.name }?.ifBlank { null },
