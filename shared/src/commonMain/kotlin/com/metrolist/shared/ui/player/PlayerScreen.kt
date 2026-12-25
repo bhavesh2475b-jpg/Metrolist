@@ -3284,19 +3284,6 @@ fun PlayerScreen(
                                             ),
                                 )
                             }
-                            if (!queueSheetState.isExpanded && !isFullscreen) {
-                                AutomixStatusIndicator(
-                                    state = automixStatus,
-                                    modifier =
-                                        Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .padding(
-                                                start = 24.dp,
-                                                end = 24.dp,
-                                                bottom = navigationBarBottomPadding + 72.dp,
-                                            ),
-                                )
-                            }
                             BottomSheet(
                                 state = queueSheetState,
                                 backHandlerEnabled = isPlayerBackHandlerEnabled,
@@ -3451,6 +3438,20 @@ fun PlayerScreen(
                                 }
                             }
                         }
+                    }
+
+                    if (!queueSheetState.isExpanded && !isFullscreen) {
+                        AutomixStatusIndicator(
+                            state = automixStatus,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(
+                                        start = 24.dp,
+                                        end = 24.dp,
+                                        bottom = navigationBarBottomPadding + 76.dp,
+                                    ),
+                        )
                     }
 
                     if (isReconnecting) {

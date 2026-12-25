@@ -324,6 +324,63 @@ class AndroidAutomixCoordinatorIntegrationTest {
         }
     }
 
+    @Test
+    fun triggersEarlyWithoutSeparateCrossfadeAndEmitsAllDiagnosticTags() {
+        val dispatcher = StandardTestDispatcher()
+        runTest(dispatcher) {
+            val capturedLogs = mutableListOf<Pair<String, String>>()
+            val logger: (String, String) -> Unit = { tag, msg -> capturedLogs += tag to msg }
+            val config = AutomixConfig(enabled = true, transitionDurationMs = 8_000L, crossfadeFallbackEnabled = true)
+
+            // Case 1: No local PCM wired -> fallback STILL triggers early before song end even when normal Crossfade is OFF.
+            val fallbackCoordinator =
+                AndroidAutomixCoordinator(
+                    scope = backgroundScope,
+                    pcmProvider = AndroidAutomixPcmProvider(logger = logger),
+                    automixEnabled = { true },
+                    configProvider = { config },
+                    analyzerDispatcher = dispatcher,
+                    logger = logger,
+                )
+            fallbackCoordinator.start()
+            fallbackCoordinator.updateIncomingMetadata(title = "Song 2", artist = "Artist 2")
+            fallbackCoordinator.onQueueChanged(
+                LookaheadQueueSnapshot(
+                    entries = listOf(LookaheadTrack(1L, "s1", 180_000L), LookaheadTrack(2L, "s2", 180_000L)),
+                    currentIndex = 0,
+                    repeatMode = LookaheadRepeatMode.OFF,
+                ),
+            )
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            val shouldTriggerFallbackEarly =
+                fallbackCoordinator.shouldStartTransition(
+                    outgoingSongId = "s1",
+                    incomingSongId = "s2",
+                    outgoingPositionMs = 174_000L,
+                    outgoingDurationMs = 180_000L,
+                    isPlaying = true,
+                    isCrossfading = false,
+                    isGapless = false,
+                    repeatMode = LookaheadRepeatMode.OFF,
+                    stopAfterCurrentSong = false,
+                    fallbackCrossfadeEnabled = false, // Normal Crossfade OFF!
+                    fallbackCrossfadeDurationMs = 0L,
+                )
+            assertTrue("Expected fallback transition to trigger before outgoing track ends (174s < 180s)", shouldTriggerFallbackEarly)
+            fallbackCoordinator.stop()
+
+            val emittedTags = capturedLogs.map { it.first }.toSet()
+            assertTrue("Missing AUTOMIX_SETTINGS in $emittedTags", "AUTOMIX_SETTINGS" in emittedTags)
+            assertTrue("Missing AUTOMIX_COORDINATOR in $emittedTags", "AUTOMIX_COORDINATOR" in emittedTags)
+            assertTrue("Missing AUTOMIX_QUEUE in $emittedTags", "AUTOMIX_QUEUE" in emittedTags)
+            assertTrue("Missing AUTOMIX_ANALYSIS in $emittedTags", "AUTOMIX_ANALYSIS" in emittedTags)
+            assertTrue("Missing AUTOMIX_PLANNER in $emittedTags", "AUTOMIX_PLANNER" in emittedTags)
+            assertTrue("Missing AUTOMIX_TRANSITION in $emittedTags", "AUTOMIX_TRANSITION" in emittedTags)
+        }
+    }
+
     private fun <T> assertNotNullAndReturn(value: T?): T {
         assertNotNull(value)
         return value!!

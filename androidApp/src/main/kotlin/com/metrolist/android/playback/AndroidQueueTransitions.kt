@@ -1,6 +1,7 @@
 package com.metrolist.android.playback
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.Player
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
@@ -265,6 +266,15 @@ internal class AndroidQueueTransitions(
                     }
                 val shouldStart =
                     if (Settings.shared.automixEnabled) {
+                        val automixFallbackDurationMs =
+                            playbackCrossfadeDurationMs(
+                                enabled = Settings.shared.automixCrossfadeFallbackEnabled,
+                                preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
+                                sameAlbum = isGapless,
+                                configuredDurationMs = (Settings.shared.automixDurationSeconds * 1_000f).toLong().coerceAtLeast(1_000L),
+                                outgoingDurationMs = duration,
+                                incomingDurationMs = next.duration?.times(1_000L) ?: duration,
+                            )
                         automixCoordinator.shouldStartTransition(
                             outgoingSongId = current?.id,
                             incomingSongId = next.id,
@@ -275,8 +285,8 @@ internal class AndroidQueueTransitions(
                             isGapless = isGapless,
                             repeatMode = lookaheadRepeat,
                             stopAfterCurrentSong = sleepTimer.isStopAfterCurrentSong,
-                            fallbackCrossfadeEnabled = Settings.shared.crossfadeEnabled,
-                            fallbackCrossfadeDurationMs = crossfadeDurationMs,
+                            fallbackCrossfadeEnabled = Settings.shared.automixCrossfadeFallbackEnabled,
+                            fallbackCrossfadeDurationMs = automixFallbackDurationMs,
                         )
                     } else {
                         shouldStartAndroidCrossfade(
@@ -293,6 +303,11 @@ internal class AndroidQueueTransitions(
                         )
                     }
                 if (shouldStart) {
+                    Log.i(
+                        "AUTOMIX_TRANSITION",
+                        "request_start automix=${Settings.shared.automixEnabled} out=${current?.id} in=${next.id} " +
+                            "posMs=$position durMs=$duration remainingMs=${duration - position}",
+                    )
                     startAndroidCrossfade()
                 }
             }
@@ -645,19 +660,50 @@ internal class AndroidQueueTransitions(
     }
 
     fun startAndroidCrossfade() {
-        if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) return
-        val token = nextTrackPreloadToken ?: return
-        val resource = nextTrackPreloadResource ?: return
+        if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) {
+            Log.i("AUTOMIX_TRANSITION", "aborted reason=remote_or_listen_together_locked")
+            return
+        }
+        val token = nextTrackPreloadToken
+        if (token == null) {
+            Log.i("AUTOMIX_TRANSITION", "aborted reason=preload_token_null")
+            return
+        }
+        val resource = nextTrackPreloadResource
+        if (resource == null) {
+            Log.i("AUTOMIX_TRANSITION", "aborted reason=preload_resource_null")
+            return
+        }
         val expectedInstanceId = nextTrackPreloadExpectedInstanceId
-        if (player.currentSong.value == null) return
-        val nextSong = nextTrackPreloadSong ?: player.songQueue.value.firstOrNull { it.id == token.queueSongId } ?: return
-        if (expectedInstanceId != player.currentPlaybackInstanceId) return
+        if (player.currentSong.value == null) {
+            Log.i("AUTOMIX_TRANSITION", "aborted reason=current_song_null")
+            return
+        }
+        val nextSong = nextTrackPreloadSong ?: player.songQueue.value.firstOrNull { it.id == token.queueSongId }
+        if (nextSong == null) {
+            Log.i("AUTOMIX_TRANSITION", "aborted reason=next_song_null tokenSongId=${token.queueSongId}")
+            return
+        }
+        if (expectedInstanceId != player.currentPlaybackInstanceId) {
+            Log.i(
+                "AUTOMIX_TRANSITION",
+                "aborted reason=instance_mismatch expected=$expectedInstanceId current=${player.currentPlaybackInstanceId}",
+            )
+            return
+        }
         if (!isPreloadedPlaybackModeCurrent()) {
+            Log.i("AUTOMIX_TRANSITION", "aborted reason=preloaded_mode_stale")
             cancelNextTrackPreload()
             return
         }
         if (!automixCoordinator.tryBeginTransition(expectedInstanceId, nextSong.id)) return
         val activePlan = automixCoordinator.cachedPlanFor(player.currentSong.value?.id, nextSong.id)
+        Log.i(
+            "AUTOMIX_TRANSITION",
+            "entered out=${player.currentSong.value?.id} in=${nextSong.id} automix=${Settings.shared.automixEnabled} " +
+                "planType=${activePlan?.type} planCueInMs=${activePlan?.incomingCueMs} " +
+                "planDurMs=${activePlan?.transitionDurationMs}",
+        )
         player.setAutomixTransitionPlan(activePlan)
         if (activePlan != null && activePlan.incomingCueMs > 0L) {
             player.seekNextPlayback(activePlan.incomingCueMs)
