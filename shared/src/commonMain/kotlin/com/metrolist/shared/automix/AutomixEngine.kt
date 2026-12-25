@@ -805,8 +805,13 @@ object AutomixEngine {
                     0.28f * fadeOut(b, outgoingTailStart, outgoingTailEnd) +
                         0.72f * fadeOut(b, max(3.0f, cueBar - 2.2f), outgoingTailStart)
 
-                val vocalStart = if (vocalAware) (report.vocalHandoff.fadeStartBar / scale).coerceIn(0f, 8f) else 3.5f
-                val vocalEnd = if (vocalAware) (report.vocalHandoff.fadeEndBar / scale).coerceIn(vocalStart + 0.1f, 8f) else 6.0f
+                val vocalStart = if (vocalAware) (report.vocalHandoff.fadeStartBar / scale).coerceIn(0f, 7.8f) else 3.5f
+                val vocalEnd =
+                    if (vocalAware) {
+                        (report.vocalHandoff.fadeEndBar / scale).coerceIn(min(8f, vocalStart + 0.1f), 8f)
+                    } else {
+                        6.0f
+                    }
                 val rawOutVocal = fadeOut(b, vocalStart, vocalEnd)
 
                 val outOther = fillFloor + (1f - fillFloor) * rawOutOther
