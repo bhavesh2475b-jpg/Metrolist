@@ -60,7 +60,8 @@ internal class AutomixAudioProcessor : BaseAudioProcessor() {
         val current = collector ?: return
         val frames = current.capturedFrames
         if (frames < 16 || frames <= lastSavedFrames) return
-        val duration = durationSeconds.takeIf { it > 1.0 } ?: (frames * 0.05)
+        val frameSeconds = bandProcessor?.frameSeconds ?: 0.025
+        val duration = durationSeconds.takeIf { it > 1.0 } ?: (frames * frameSeconds)
         val snap = current.snapshot(duration)
         if (snap.hasCapturedAudio) {
             AutomixAnalysisStore.saveProfile(snap)

@@ -53,8 +53,9 @@ class AutomixBandProcessor(
     private val echoBuffer = FloatArray(maxEchoSamples)
     private var echoWriteIdx = 0
 
-    // Envelope collection (50ms frames matching automix-engine's VOCAL_LINE_FRAME_SECONDS).
-    val hopFrames: Int = (sr * AutomixEngine.VOCAL_LINE_FRAME_SECONDS).toInt().coerceAtLeast(1)
+    // Envelope collection (25 ms frames for sharper tempo lag and beat-phase resolution).
+    val hopFrames: Int = (sr * 0.025).toInt().coerceAtLeast(1)
+    val frameSeconds: Double = hopFrames.toDouble() / sr
     private var envFrameCount = 0
     private var sumFullSq = 0.0
     private var sumLowSq = 0.0
@@ -266,7 +267,7 @@ class AutomixEnvelopeCollector(
     val songId: String,
     val sampleRate: Int,
     val hopLength: Int,
-    private val maxFrames: Int = 3_600,
+    private val maxFrames: Int = 7_200,
 ) {
     private val onset = FloatArray(maxFrames)
     private val fullDb = FloatArray(maxFrames)

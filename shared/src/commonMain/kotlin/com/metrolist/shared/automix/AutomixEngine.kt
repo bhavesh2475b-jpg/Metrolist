@@ -132,7 +132,9 @@ object AutomixEngine {
         val peaks = mutableListOf<Pair<Double, Double>>()
         for (idx in 1 until scores.size - 1) {
             if (scores[idx] > scores[idx - 1] && scores[idx] >= scores[idx + 1] && scores[idx] > 0.0) {
-                val lag = minLag + idx
+                val denom = scores[idx - 1] - 2.0 * scores[idx] + scores[idx + 1]
+                val delta = if (abs(denom) > 1e-12) (0.5 * (scores[idx - 1] - scores[idx + 1]) / denom).coerceIn(-0.5, 0.5) else 0.0
+                val lag = (minLag + idx + delta).coerceAtLeast(1.0)
                 val bpm = (frameRate * 60.0 / lag).coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
                 peaks += bpm to scores[idx]
             }
@@ -151,7 +153,16 @@ object AutomixEngine {
         return top.map { (bpm, score) -> AutomixTempoCandidate(bpm = bpm, strength = score / maxScore) }
     }
 
-    /** Exact automix-engine pair scoring balancing strength, tempo compatibility, and 100 BPM centrality. */
+    /** Align an incoming BPM to its closest half-time / normal / double-time octave relative to outgoing. */
+    private fun octaveAlignedBpm(
+        outgoingBpm: Double,
+        incomingBpm: Double,
+    ): Double {
+        val candidates = listOf(incomingBpm * 0.5, incomingBpm, incomingBpm * 2.0)
+        return candidates.minBy { abs(ln(outgoingBpm / it.coerceAtLeast(1.0))) }
+    }
+
+    /** Octave-aware automix-engine pair scoring balancing strength, tempo compatibility, and 100 BPM centrality. */
     fun selectTempoPair(
         outgoingCandidates: List<AutomixTempoCandidate>,
         incomingCandidates: List<AutomixTempoCandidate>,
@@ -162,7 +173,8 @@ object AutomixEngine {
         var bestPair = outList.first().bpm to inList.first().bpm
         for (out in outList) {
             for (inc in inList) {
-                val compatibility = abs(ln(out.bpm / inc.bpm))
+                val alignedIn = octaveAlignedBpm(out.bpm, inc.bpm)
+                val compatibility = abs(ln(out.bpm / alignedIn.coerceAtLeast(1.0)))
                 val centrality = abs(ln(out.bpm / TEMPO_CENTRALITY_BPM)) + abs(ln(inc.bpm / TEMPO_CENTRALITY_BPM))
                 val score =
                     out.strength + inc.strength -
@@ -170,7 +182,7 @@ object AutomixEngine {
                         TEMPO_CENTRALITY_WEIGHT * centrality
                 if (score > bestScore) {
                     bestScore = score
-                    bestPair = out.bpm to inc.bpm
+                    bestPair = out.bpm to alignedIn.coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
                 }
             }
         }
@@ -185,7 +197,7 @@ object AutomixEngine {
         tempoBpm: Double,
         durationSeconds: Double,
     ): AutomixBeatAnalysis {
-        val safeBpm = tempoBpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+        val safeBpm = tempoBpm.coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
         val beatPeriod = 60.0 / safeBpm
         val safeDuration = durationSeconds.coerceAtLeast(beatPeriod * 2)
         if (onset.size < 4 || sampleRate <= 0 || hopLength <= 0) {
@@ -577,8 +589,8 @@ object AutomixEngine {
         cueTargetSeconds: Double,
         releaseDurationSeconds: Double = DEFAULT_TEMPO_RELEASE_SECONDS,
     ): AutomixTempoMap {
-        val safeOut = outgoingBpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
-        val safeIn = incomingBpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
+        val safeOut = outgoingBpm.coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
+        val safeIn = incomingBpm.coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
         val initialRate = (safeOut / safeIn).coerceIn(CUE_VOCAL_MIN_PLAYBACK_RATE, CUE_VOCAL_MAX_PLAYBACK_RATE)
         val safeRelease = releaseDurationSeconds.coerceIn(1.0, 12.0)
         val stepInterval = safeRelease / RELEASE_CONTROL_POINTS
@@ -638,7 +650,7 @@ object AutomixEngine {
         return (tempoMap.initialPlaybackRate + (1.0 - tempoMap.initialPlaybackRate) * eased).toFloat()
     }
 
-    /** Evaluate drum attack alignment against the shared transition pulse grid. */
+    /** Evaluate drum attack alignment against the best-fit transition pulse grid. */
     fun evaluateDrumGridQa(
         onset: FloatArray,
         sampleRate: Int,
@@ -646,17 +658,23 @@ object AutomixEngine {
         bpm: Double,
         windowStartSeconds: Double,
         transitionDurationSeconds: Double,
-        subdivision: Int = 2,
+        subdivision: Int = 1,
     ): AutomixDrumGridQa {
-        val safeBpm = bpm.coerceIn(MIN_TEMPO_BPM, MAX_TEMPO_BPM)
-        val pulseSeconds = (60.0 / safeBpm) / subdivision.coerceAtLeast(1)
-        val thresholdMs = DRUM_QA_P90_PULSE_FRACTION * pulseSeconds * 1000.0
-        if (onset.size < 8 || sampleRate <= 0 || hopLength <= 0) {
-            return AutomixDrumGridQa(0, subdivision, safeBpm, 0.0, 0.0, 0.0, thresholdMs, passed = true)
+        val safeBpm = bpm.coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
+        val safeSubdivision = subdivision.coerceAtLeast(1)
+        val pulseSeconds = (60.0 / safeBpm) / safeSubdivision
+        val frameSeconds = if (sampleRate > 0 && hopLength > 0) hopLength.toDouble() / sampleRate.toDouble() else 0.025
+        // Account for envelope frame quantization when running on real-time 25-50 ms envelopes.
+        val thresholdMs = max(DRUM_QA_P90_PULSE_FRACTION * pulseSeconds * 1000.0, frameSeconds * 1000.0 * 1.5)
+        if (onset.size < 32 || sampleRate <= 0 || hopLength <= 0) {
+            return AutomixDrumGridQa(0, safeSubdivision, safeBpm, 0.0, 0.0, 0.0, thresholdMs, passed = true)
         }
-        val frameSeconds = hopLength.toDouble() / sampleRate.toDouble()
-        val startIdx = (windowStartSeconds / frameSeconds).roundToInt().coerceIn(0, onset.lastIndex)
-        val endIdx = ((windowStartSeconds + transitionDurationSeconds) / frameSeconds).roundToInt().coerceIn(startIdx + 1, onset.size)
+        val windowFrames = max(32, (transitionDurationSeconds / frameSeconds).roundToInt()).coerceAtMost(onset.size)
+        val requestedStart = (windowStartSeconds / frameSeconds).roundToInt()
+        // Captured profiles cover playback progress from the start of the track; use the latest available
+        // window when the planned transition region has not been decoded yet instead of a 1-frame tail slice.
+        val startIdx = requestedStart.coerceIn(0, onset.size - windowFrames)
+        val endIdx = (startIdx + windowFrames).coerceAtMost(onset.size)
         val slice = onset.copyOfRange(startIdx, endIdx)
         val floorVal = percentile(slice.map { it.toDouble() }, 65.0)
         val peakTimes = mutableListOf<Double>()
@@ -667,13 +685,21 @@ object AutomixEngine {
                 lastPeak = i
             }
         }
-        if (peakTimes.isEmpty()) {
-            return AutomixDrumGridQa(0, subdivision, safeBpm, 0.0, 0.0, 0.0, thresholdMs, passed = false)
+        if (peakTimes.size < 4) {
+            return AutomixDrumGridQa(peakTimes.size, safeSubdivision, safeBpm, 0.0, 0.0, 0.0, thresholdMs, passed = true)
         }
+        // Align grid phase to the track's actual beat offset (avoid penalizing songs not starting on t = 0).
+        val rawOffsets =
+            peakTimes.map { t ->
+                val wrapped = (t % pulseSeconds + pulseSeconds) % pulseSeconds
+                if (wrapped > pulseSeconds * 0.5) wrapped - pulseSeconds else wrapped
+            }
+        val phaseOffset = median(rawOffsets)
         val phaseErrorsMs =
             peakTimes.map { t ->
-                val gridIndex = (t / pulseSeconds).roundToInt()
-                (t - gridIndex * pulseSeconds) * 1000.0
+                val shifted = t - phaseOffset
+                val gridIndex = (shifted / pulseSeconds).roundToInt()
+                (shifted - gridIndex * pulseSeconds) * 1000.0
             }
         val absErrors = phaseErrorsMs.map(::abs)
         val intervals = peakTimes.zipWithNext().map { (a, b) -> b - a }.filter { it in 0.08..2.0 }
@@ -686,7 +712,7 @@ object AutomixEngine {
         val p90 = percentile(absErrors, 90.0)
         return AutomixDrumGridQa(
             attackCount = peakTimes.size,
-            drumSubdivision = subdivision,
+            drumSubdivision = safeSubdivision,
             measuredPulseBpm = measuredBpm,
             medianSignedPhaseMs = median(phaseErrorsMs),
             medianAbsolutePhaseMs = median(absErrors),
@@ -899,19 +925,35 @@ object AutomixEngine {
         val outDuration = (outgoingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: outgoingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
         val inDuration = (incomingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: incomingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
 
+        val outHasTempoAudio = outgoingProfile != null && outgoingProfile.capturedFrames >= 80
+        val inHasTempoAudio = incomingProfile != null && incomingProfile.capturedFrames >= 80
         val usedCaptured = outgoingProfile?.hasCapturedAudio == true || incomingProfile?.hasCapturedAudio == true
 
-        val outCandidates =
-            if (outgoingProfile?.hasCapturedAudio == true) {
+        val rawOutCandidates =
+            if (outHasTempoAudio) {
                 tempoCandidatesFromOnset(outgoingProfile.onsetStrength, outgoingProfile.sampleRate, outgoingProfile.hopLength)
             } else {
-                listOf(AutomixTempoCandidate(estimateFallbackBpm(outgoingSong.id), 1.0))
+                emptyList()
             }
-        val inCandidates =
-            if (incomingProfile?.hasCapturedAudio == true) {
+        val rawInCandidates =
+            if (inHasTempoAudio) {
                 tempoCandidatesFromOnset(incomingProfile.onsetStrength, incomingProfile.sampleRate, incomingProfile.hopLength)
             } else {
-                listOf(AutomixTempoCandidate(estimateFallbackBpm(incomingSong.id), 1.0))
+                emptyList()
+            }
+        // When one track has not buffered enough audio yet (e.g. a paused preload), match its tempo
+        // neutrally instead of comparing against a synthetic hash BPM and rejecting the transition.
+        val outCandidates =
+            when {
+                rawOutCandidates.isNotEmpty() -> rawOutCandidates
+                rawInCandidates.isNotEmpty() -> listOf(AutomixTempoCandidate(rawInCandidates.first().bpm, 1.0))
+                else -> listOf(AutomixTempoCandidate(TEMPO_CENTRALITY_BPM, 1.0))
+            }
+        val inCandidates =
+            when {
+                rawInCandidates.isNotEmpty() -> rawInCandidates
+                rawOutCandidates.isNotEmpty() -> listOf(AutomixTempoCandidate(rawOutCandidates.first().bpm, 1.0))
+                else -> listOf(AutomixTempoCandidate(TEMPO_CENTRALITY_BPM, 1.0))
             }
         val (outBpm, inBpm) = selectTempoPair(outCandidates, inCandidates)
 
@@ -1021,8 +1063,10 @@ object AutomixEngine {
             (10.0.pow(-OUTGOING_FILL_TARGET_DB_BELOW_INCOMING / 20.0)).toFloat()
                 .coerceIn(OUTGOING_FILL_MIN_GAIN, OUTGOING_FILL_MAX_GAIN)
 
-        val driftFailure = qualityGateEnabled && (!outQa.passed || !inQa.passed) && usedCaptured
-        val tempoSpreadFailure = abs(ln(outBpm / inBpm)) > 0.28
+        val outDriftFail = outHasTempoAudio && !outQa.passed
+        val inDriftFail = inHasTempoAudio && !inQa.passed
+        val driftFailure = qualityGateEnabled && (outDriftFail || inDriftFail)
+        val tempoSpreadFailure = qualityGateEnabled && outHasTempoAudio && inHasTempoAudio && abs(ln(outBpm / inBpm)) > 0.28
         val qaPassed = !driftFailure && !tempoSpreadFailure
         val fallbackReason =
             when {
@@ -1117,12 +1161,6 @@ object AutomixEngine {
             }
         }
         return bestIdx
-    }
-
-    private fun estimateFallbackBpm(songId: String): Double {
-        val hash = songId.fold(17) { acc, c -> acc * 31 + c.code }
-        val normalized = (abs(hash) % 45)
-        return 86.0 + normalized
     }
 
     private fun median(values: List<Double>): Double {
