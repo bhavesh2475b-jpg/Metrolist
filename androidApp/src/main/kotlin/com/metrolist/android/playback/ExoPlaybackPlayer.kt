@@ -418,6 +418,7 @@ class ExoPlaybackPlayer(
     private val silenceSupport = mutableMapOf<ExoPlayer, SilenceSkippingSupport>()
     private val normalizationProcessors = WeakHashMap<ExoPlayer, NormalizationAudioProcessor>()
     private val automixProcessors = WeakHashMap<ExoPlayer, AutomixAudioProcessor>()
+    private val automixPreScanner = AutomixPreScanner(this.context, GlobalYouTube.client)
     private val audioTrackConfigurations = WeakHashMap<ExoPlayer, AudioTrackConfig>()
     private val playerInstanceIds = WeakHashMap<Player, Long>()
     private val pendingVolumeLogs = mutableMapOf<Player, Job>()
@@ -2480,6 +2481,12 @@ class ExoPlaybackPlayer(
         automixProcessors.values.forEach { it.flushProfile() }
     }
 
+    override suspend fun preScanAutomixTrack(
+        songId: String,
+        resource: PlaybackResource,
+        durationSeconds: Double,
+    ): Boolean = automixPreScanner.preScan(songId, resource, durationSeconds)
+
     private fun applyPlaybackGains() {
         normalizationProcessors[exo]?.let {
             it.resource = currentResource
@@ -4427,7 +4434,7 @@ internal suspend fun awaitPlayerReady(
 }
 
 @OptIn(ExperimentalSabrApi::class)
-private fun buildAudioMediaSource(
+internal fun buildAudioMediaSource(
     context: Context,
     resource: PlaybackResource,
     httpClient: HttpClient,

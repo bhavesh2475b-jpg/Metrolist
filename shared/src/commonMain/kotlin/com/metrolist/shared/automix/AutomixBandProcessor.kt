@@ -6,40 +6,40 @@
 package com.metrolist.shared.automix
 
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Lightweight zero-allocation real-time PCM16 3-band filter bank and acoustic envelope collector.
- * Splits audio into low (< 170 Hz kick/bass), vocal/mid (320 Hz - 3.6 kHz), and high (> 3.6 kHz),
- * matching the crossover frequencies in VertexSelection/automix-engine's frequency staging.
+ * Real-time zero-allocation PCM16 2nd-order Butterworth biquad 3-band crossover and acoustic
+ * envelope collector. Isolates kick/bass (< 150 Hz), vocal/mid (320 Hz - 3.6 kHz), and
+ * hi-hat/snare (> 3.6 kHz) cleanly at 12 dB/oct with configurable envelope hop (10 ms default
+ * for crisp transient timing and sub-BPM autocorrelation resolution).
  */
 class AutomixBandProcessor(
-    private val sampleRate: Int,
-    private val channels: Int,
+    sampleRate: Int,
+    channels: Int,
+    frameDurationSeconds: Double = 0.01,
 ) {
     companion object {
-        const val LOW_CROSSOVER_HZ = 170.0
+        const val LOW_CROSSOVER_HZ = 150.0
         const val MID_LOW_HZ = 320.0
         const val HIGH_CROSSOVER_HZ = 3_600.0
         private const val ECHO_TAP1_GAIN = 0.26f
         private const val ECHO_TAP2_GAIN = 0.16f
         private const val ECHO_TAP3_GAIN = 0.09f
+        private const val BUTTERWORTH_Q = 0.70710678
     }
 
     private val ch = channels.coerceIn(1, 2)
     private val sr = sampleRate.coerceAtLeast(8_000).toDouble()
 
-    // 1-pole crossover state per channel (low-pass at 170 Hz and 3.6 kHz, high-pass at 320 Hz).
-    private val lpLowAlpha = onePoleAlpha(LOW_CROSSOVER_HZ)
-    private val lpHighAlpha = onePoleAlpha(HIGH_CROSSOVER_HZ)
-    private val hpMidAlpha = onePoleHpAlpha(MID_LOW_HZ)
-
-    private val lowState = FloatArray(ch)
-    private val highLpState = FloatArray(ch)
-    private val midPrevIn = FloatArray(ch)
-    private val midPrevOut = FloatArray(ch)
+    // 2nd-order Butterworth biquads (12 dB/oct) for clean kick/vocal/hat separation.
+    private val lpLow = BiquadFilter(biquadLowPass(LOW_CROSSOVER_HZ), ch)
+    private val hpMid = BiquadFilter(biquadHighPass(MID_LOW_HZ), ch)
+    private val lpHigh = BiquadFilter(biquadLowPass(HIGH_CROSSOVER_HZ), ch)
 
     // Smooth gain tracking to avoid clicks across AudioProcessor blocks.
     private var currentLowGain = 1f
@@ -53,8 +53,8 @@ class AutomixBandProcessor(
     private val echoBuffer = FloatArray(maxEchoSamples)
     private var echoWriteIdx = 0
 
-    // Envelope collection (25 ms frames for sharper tempo lag and beat-phase resolution).
-    val hopFrames: Int = (sr * 0.025).toInt().coerceAtLeast(1)
+    // Envelope collection (10 ms default = 100 Hz for accurate BPM and beat phase tracking).
+    val hopFrames: Int = (sr * frameDurationSeconds.coerceIn(0.005, 0.05)).toInt().coerceAtLeast(1)
     val frameSeconds: Double = hopFrames.toDouble() / sr
     private var envFrameCount = 0
     private var sumFullSq = 0.0
@@ -64,10 +64,9 @@ class AutomixBandProcessor(
     private var prevFullRms = 0.0
 
     fun reset() {
-        lowState.fill(0f)
-        highLpState.fill(0f)
-        midPrevIn.fill(0f)
-        midPrevOut.fill(0f)
+        lpLow.reset()
+        hpMid.reset()
+        lpHigh.reset()
         echoBuffer.fill(0f)
         echoWriteIdx = 0
         currentLowGain = 1f
@@ -102,14 +101,10 @@ class AutomixBandProcessor(
             for (c in 0 until ch) {
                 val s = samples[idx++] / 32768f
                 mono += s
-                lowState[c] += lpLowAlpha * (s - lowState[c])
-                highLpState[c] += lpHighAlpha * (s - highLpState[c])
-                val hpMid = hpMidAlpha * (midPrevOut[c] + s - midPrevIn[c])
-                midPrevIn[c] = s
-                midPrevOut[c] = hpMid
-                val low = lowState[c]
-                val high = s - highLpState[c]
-                val vocal = hpMid - high
+                val low = lpLow.process(s, c)
+                val highLp = lpHigh.process(s, c)
+                val high = s - highLp
+                val vocal = hpMid.process(highLp, c)
                 sumLowSq += (low * low).toDouble()
                 sumVocalSq += (vocal * vocal).toDouble()
                 sumHighSq += (high * high).toDouble()
@@ -166,16 +161,11 @@ class AutomixBandProcessor(
                 val s = samples[base] / 32768f
                 mono += s
 
-                lowState[c] += lpLowAlpha * (s - lowState[c])
-                highLpState[c] += lpHighAlpha * (s - highLpState[c])
-                val hpMid = hpMidAlpha * (midPrevOut[c] + s - midPrevIn[c])
-                midPrevIn[c] = s
-                midPrevOut[c] = hpMid
-
-                val low = lowState[c]
-                val high = s - highLpState[c]
-                val mid = s - low - high
-                val vocal = hpMid - high
+                val low = lpLow.process(s, c)
+                val highLp = lpHigh.process(s, c)
+                val high = s - highLp
+                val mid = highLp - low
+                val vocal = hpMid.process(highLp, c)
                 vocalMono += vocal
 
                 if (collector != null) {
@@ -196,7 +186,6 @@ class AutomixBandProcessor(
                     out += wet * currentEchoSend * 0.6f
                 }
                 out *= currentLoudnessGain
-                // Soft saturation clamp avoids harsh digital clipping when bands boost or echo sums.
                 val clamped = out.coerceIn(-1f, 1f)
                 samples[base] = (clamped * 32767f).toInt().toShort()
             }
@@ -245,29 +234,78 @@ class AutomixBandProcessor(
         sumHighSq = 0.0
     }
 
-    private fun onePoleAlpha(cutoffHz: Double): Float {
-        val rc = 1.0 / (2.0 * PI * cutoffHz)
-        val dt = 1.0 / sr
-        return (dt / (rc + dt)).toFloat()
+    private data class BiquadCoeffs(
+        val b0: Float,
+        val b1: Float,
+        val b2: Float,
+        val a1: Float,
+        val a2: Float,
+    )
+
+    private class BiquadFilter(
+        private val c: BiquadCoeffs,
+        channels: Int,
+    ) {
+        private val z1 = FloatArray(channels)
+        private val z2 = FloatArray(channels)
+
+        fun process(
+            x: Float,
+            ch: Int,
+        ): Float {
+            // Transposed Direct Form II for numerical stability with Float precision.
+            val y = c.b0 * x + z1[ch]
+            z1[ch] = c.b1 * x - c.a1 * y + z2[ch]
+            z2[ch] = c.b2 * x - c.a2 * y
+            return y
+        }
+
+        fun reset() {
+            z1.fill(0f)
+            z2.fill(0f)
+        }
     }
 
-    private fun onePoleHpAlpha(cutoffHz: Double): Float {
-        val rc = 1.0 / (2.0 * PI * cutoffHz)
-        val dt = 1.0 / sr
-        return (rc / (rc + dt)).toFloat()
+    private fun biquadLowPass(cutoffHz: Double): BiquadCoeffs {
+        val w0 = 2.0 * PI * (cutoffHz / sr).coerceIn(0.001, 0.45)
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * BUTTERWORTH_Q)
+        val a0 = 1.0 + alpha
+        return BiquadCoeffs(
+            b0 = (((1.0 - cosW0) * 0.5) / a0).toFloat(),
+            b1 = ((1.0 - cosW0) / a0).toFloat(),
+            b2 = (((1.0 - cosW0) * 0.5) / a0).toFloat(),
+            a1 = ((-2.0 * cosW0) / a0).toFloat(),
+            a2 = ((1.0 - alpha) / a0).toFloat(),
+        )
+    }
+
+    private fun biquadHighPass(cutoffHz: Double): BiquadCoeffs {
+        val w0 = 2.0 * PI * (cutoffHz / sr).coerceIn(0.001, 0.45)
+        val cosW0 = cos(w0)
+        val alpha = sin(w0) / (2.0 * BUTTERWORTH_Q)
+        val a0 = 1.0 + alpha
+        return BiquadCoeffs(
+            b0 = (((1.0 + cosW0) * 0.5) / a0).toFloat(),
+            b1 = (-(1.0 + cosW0) / a0).toFloat(),
+            b2 = (((1.0 + cosW0) * 0.5) / a0).toFloat(),
+            a1 = ((-2.0 * cosW0) / a0).toFloat(),
+            a2 = ((1.0 - alpha) / a0).toFloat(),
+        )
     }
 
     private fun linearToDb(rms: Double): Float = (20.0 * log10(max(rms, 1e-6))).toFloat().coerceIn(-96f, 6f)
 }
 
 /**
- * Bounded per-track envelope buffer (stores up to 180 seconds of 50ms acoustic frames = ~70 KB).
+ * Bounded per-track envelope buffer (stores up to 90 seconds of 10 ms frames = ~180 KB).
  */
 class AutomixEnvelopeCollector(
     val songId: String,
     val sampleRate: Int,
     val hopLength: Int,
-    private val maxFrames: Int = 7_200,
+    val source: AutomixTempoSource = AutomixTempoSource.LIVE_CAPTURE,
+    private val maxFrames: Int = 9_000,
 ) {
     private val onset = FloatArray(maxFrames)
     private val fullDb = FloatArray(maxFrames)
@@ -278,6 +316,9 @@ class AutomixEnvelopeCollector(
 
     val capturedFrames: Int
         @Synchronized get() = size
+
+    val isFull: Boolean
+        @Synchronized get() = size >= maxFrames
 
     @Synchronized
     fun append(
@@ -309,10 +350,11 @@ class AutomixEnvelopeCollector(
             vocalBandDb = vocalDb.copyOf(size),
             highBandDb = highDb.copyOf(size),
             capturedFrames = size,
+            source = source,
         )
 }
 
-/** Helper to compute smooth trig-free envelope interpolation for UI canvas charts. */
+/** Helper to compute smooth envelope interpolation for UI canvas charts. */
 internal fun automixPreviewGainAt(
     bar: Float,
     report: AutomixAnalysisReport,

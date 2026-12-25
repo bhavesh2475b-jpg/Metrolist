@@ -110,6 +110,7 @@ internal class AndroidQueueTransitions(
     val crossfadeState: StateFlow<AndroidCrossfadeState?> = crossfadeController.state
     private var pendingAutomixReport: AutomixAnalysisReport? = null
     private var automixAnalysisJob: Job? = null
+    private var automixAnalysisPair: Pair<String, String>? = null
     val automixState = AutomixAnalysisStore.liveState
     private val queuePreCacheScheduler = QueuePreCacheScheduler(scope)
     private val deferredSabrCacheSongs = linkedMapOf<String, SongItem>()
@@ -176,11 +177,16 @@ internal class AndroidQueueTransitions(
                 val automixActive = Settings.shared.automixEnabled
                 val isGapless =
                     Settings.shared.crossfadeGapless && songsShareAlbum(current, next)
-                if (automixActive && !isGapless && current != null &&
-                    (pendingAutomixReport?.outgoingSongId != current.id || pendingAutomixReport?.incomingSongId != next.id) &&
-                    automixAnalysisJob?.isActive != true
-                ) {
-                    analyzePairAsync(current, next)
+                if (automixActive && !isGapless && !isCrossfading && current != null) {
+                    val pairKey = current.id to next.id
+                    val reportMatches =
+                        pendingAutomixReport?.outgoingSongId == current.id &&
+                            pendingAutomixReport?.incomingSongId == next.id
+                    val analysisInFlight =
+                        automixAnalysisJob?.isActive == true && automixAnalysisPair == pairKey
+                    if (!reportMatches && !analysisInFlight) {
+                        analyzePairAsync(current, next)
+                    }
                 }
                 val blendEnabled = Settings.shared.crossfadeEnabled || automixActive
                 val configuredDurationMs =
@@ -856,12 +862,15 @@ internal class AndroidQueueTransitions(
         outgoing: SongItem,
         incoming: SongItem,
     ) {
+        val pairKey = outgoing.id to incoming.id
+        automixAnalysisPair = pairKey
         automixAnalysisJob?.cancel()
         automixAnalysisJob =
             scope.launch(Dispatchers.Default) {
                 AutomixAnalysisStore.updateStatus(AutomixAnalysisStatus.ANALYZING)
-                player.flushAutomixProfiles()
-                val report =
+                withContext(Dispatchers.Main.immediate) { player.flushAutomixProfiles() }
+
+                fun buildReport(): AutomixAnalysisReport =
                     AutomixEngine.analyzePair(
                         outgoingSong = outgoing,
                         incomingSong = incoming,
@@ -874,9 +883,72 @@ internal class AndroidQueueTransitions(
                         qualityGateEnabled = Settings.shared.automixQualityGate,
                         analyzedAtEpochMs = System.currentTimeMillis(),
                     )
-                pendingAutomixReport = report
-                AutomixAnalysisStore.publishReport(report)
+
+                // Publish initial state immediately so the UI shows real status/pending values.
+                val initial = buildReport()
+                pendingAutomixReport = initial
+                AutomixAnalysisStore.publishReport(initial)
+                val needsOutScan = !AutomixAnalysisStore.hasPreScannedTempo(outgoing.id)
+                val needsInScan = !AutomixAnalysisStore.hasPreScannedTempo(incoming.id)
+                if (needsOutScan || needsInScan) {
+                    AutomixAnalysisStore.updateStatus(AutomixAnalysisStatus.ANALYZING)
+                }
+
+                if (needsOutScan) {
+                    val outResource = resolveAutomixResource(outgoing, isCurrent = true)
+                    if (outResource != null) {
+                        val outDurationSec =
+                            (outResource.durationSeconds ?: outgoing.duration ?: 0L).toDouble()
+                        val scanned = player.preScanAutomixTrack(outgoing.id, outResource, outDurationSec)
+                        if (scanned && isActive) {
+                            val midReport = buildReport()
+                            pendingAutomixReport = midReport
+                            AutomixAnalysisStore.publishReport(midReport)
+                            if (needsInScan) AutomixAnalysisStore.updateStatus(AutomixAnalysisStatus.ANALYZING)
+                        }
+                    }
+                }
+
+                if (needsInScan && isActive) {
+                    val inResource = resolveAutomixResource(incoming, isCurrent = false)
+                    if (inResource != null) {
+                        val inDurationSec =
+                            (inResource.durationSeconds ?: incoming.duration ?: 0L).toDouble()
+                        player.preScanAutomixTrack(incoming.id, inResource, inDurationSec)
+                    }
+                }
+
+                if (!isActive) return@launch
+                withContext(Dispatchers.Main.immediate) { player.flushAutomixProfiles() }
+                val finalReport = buildReport()
+                pendingAutomixReport = finalReport
+                AutomixAnalysisStore.publishReport(finalReport)
             }
+    }
+
+    private suspend fun resolveAutomixResource(
+        song: SongItem,
+        isCurrent: Boolean,
+    ): PlaybackResource? {
+        if (song.isPodcast) return null
+        val inMemory =
+            if (isCurrent) {
+                player.currentPlaybackResource.value?.takeIf { it.videoId == song.id }
+            } else {
+                nextTrackPreloadResource?.takeIf {
+                    it.videoId == song.id || nextTrackPreloadToken?.queueSongId == song.id
+                }
+            }
+        if (inMemory != null) return inMemory
+        return try {
+            audioCacheManager.getCachedPlaybackResource(song, touch = false)
+                ?: fetchPlaybackResource(song, false, true)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (error: Exception) {
+            Timber.tag(TAG).d(error, "Automix resource resolution failed for %s", song.id)
+            null
+        }
     }
 
     // Skipping during an audible fade finishes it quickly and keeps the incoming track playing instead of restarting it.

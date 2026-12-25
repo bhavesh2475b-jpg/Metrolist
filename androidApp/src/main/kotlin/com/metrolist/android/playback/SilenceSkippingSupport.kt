@@ -353,7 +353,7 @@ internal class SilenceDetectorAudioProcessor : BaseAudioProcessor() {
     }
 }
 
-private class OffloadDeferringLibopusAudioRenderer(
+internal class OffloadDeferringLibopusAudioRenderer(
     eventHandler: Handler,
     eventListener: AudioRendererEventListener,
     private val audioSink: AudioSink,

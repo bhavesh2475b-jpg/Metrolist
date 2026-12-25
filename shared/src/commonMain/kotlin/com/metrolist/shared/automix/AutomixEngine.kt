@@ -130,12 +130,14 @@ object AutomixEngine {
 
     /**
      * Estimate a single track's canonical BPM independently using multi-band flux,
-     * harmonic comb-filter autocorrelation, a 120 BPM log-Gaussian prior, and fine fractional-lag search.
+     * variance-normalized Pearson autocorrelation, harmonic comb scoring (1x/2x/0.5x/3x),
+     * a broad 118 BPM log-Gaussian prior, and a dense 0.5 BPM grid + 0.1 BPM fine sweep.
      */
     fun estimateTrackTempo(profile: AutomixTrackProfile): AutomixCachedTempo? {
         val flux = computeMultiBandFluxOnset(profile)
         val n = flux.size
-        if (n < 80 || profile.frameSeconds <= 0.0) return null
+        val minFrames = max(80, (4.0 / profile.frameSeconds.coerceAtLeast(0.005)).roundToInt())
+        if (n < minFrames || profile.frameSeconds <= 0.0) return null
 
         val frameRate = 1.0 / profile.frameSeconds
         val minBpm = 65.0
@@ -146,6 +148,9 @@ object AutomixEngine {
 
         val mean = flux.average()
         val centered = DoubleArray(n) { flux[it] - mean }
+        val variance = centered.sumOf { it * it } / n
+        if (variance < 1e-8) return null
+
         val maxAcfLag = min(n - 1, maxLag * 2 + 2)
         val acf = DoubleArray(maxAcfLag + 1)
         for (lag in max(1, minLag / 2)..maxAcfLag) {
@@ -154,65 +159,65 @@ object AutomixEngine {
             for (i in 0 until count) {
                 acc += centered[i] * centered[i + lag]
             }
-            acf[lag] = if (count > 0) max(0.0, acc / count) else 0.0
+            // Normalized Pearson correlation removes bias toward shorter lags.
+            acf[lag] = if (count > 0) max(0.0, acc / (count * variance)) else 0.0
         }
 
         fun acfAt(lag: Double): Double {
             if (lag < 1.0 || lag >= maxAcfLag) return 0.0
             val lo = floor(lag).toInt()
             val hi = min(maxAcfLag, lo + 1)
-            val frac = lag - lo
-            return acf[lo] + (acf[hi] - acf[lo]) * frac
+            return acf[lo] + (acf[hi] - acf[lo]) * (lag - lo)
         }
 
         fun combScore(bpm: Double): Double {
             val lag = frameRate * 60.0 / bpm
             if (lag < minLag || lag > maxLag) return 0.0
-            val logDist = ln(bpm / 120.0) / ln(2.0)
-            val prior = exp(-0.5 * (logDist / 0.55) * (logDist / 0.55))
+            val octDist = ln(bpm / 118.0) / ln(2.0)
+            val prior = exp(-0.5 * (octDist / 0.70) * (octDist / 0.70))
             val harmonic =
                 acfAt(lag) +
-                    0.45 * acfAt(lag * 2.0) +
-                    0.25 * acfAt(lag * 0.5) +
-                    0.15 * acfAt(lag * 1.5)
+                    0.50 * acfAt(lag * 2.0) +
+                    0.30 * acfAt(lag * 0.5) +
+                    0.15 * acfAt(lag * 3.0)
             return harmonic * prior
         }
 
-        val coarseCandidates = mutableListOf<Pair<Double, Double>>()
-        val scoreValues = DoubleArray(maxLag - minLag + 1)
-        for (lag in minLag..maxLag) {
-            val bpm = frameRate * 60.0 / lag
-            val s = combScore(bpm)
-            scoreValues[lag - minLag] = s
-            coarseCandidates += bpm to s
-        }
+        // Dense 0.5 BPM grid directly eliminates integer-lag quantization error.
+        val steps = ((maxBpm - minBpm) * 2.0).roundToInt()
+        val gridBpms = DoubleArray(steps + 1) { minBpm + 0.5 * it }
+        val gridScores = DoubleArray(steps + 1) { combScore(gridBpms[it]) }
+
         val peaks = mutableListOf<Pair<Double, Double>>()
-        for (i in 1 until scoreValues.lastIndex) {
-            if (scoreValues[i] > scoreValues[i - 1] && scoreValues[i] >= scoreValues[i + 1] && scoreValues[i] > 0.0) {
-                peaks += coarseCandidates[i]
+        var bestIdx = 0
+        for (i in gridScores.indices) {
+            if (gridScores[i] > gridScores[bestIdx]) bestIdx = i
+            if (i in 1 until gridScores.lastIndex &&
+                gridScores[i] > gridScores[i - 1] &&
+                gridScores[i] >= gridScores[i + 1] &&
+                gridScores[i] > 0.0
+            ) {
+                peaks += gridBpms[i] to gridScores[i]
             }
         }
-        val bestCoarse = peaks.maxByOrNull { it.second } ?: coarseCandidates.maxByOrNull { it.second } ?: return null
-        if (bestCoarse.second <= 1e-6) return null
+        var bestBpm = gridBpms[bestIdx]
+        var bestScore = gridScores[bestIdx]
+        if (bestScore <= 1e-6) return null
 
-        // Fine fractional-lag search (±2 BPM in 0.2 BPM steps) eliminates integer-lag quantization error.
-        var bestBpm = bestCoarse.first
-        var bestScore = bestCoarse.second
-        var probe = (bestCoarse.first - 2.0).coerceAtLeast(minBpm)
-        val probeEnd = (bestCoarse.first + 2.0).coerceAtMost(maxBpm)
-        while (probe <= probeEnd) {
+        // Fine 0.1 BPM sweep around the winning peak.
+        for (k in -10..10) {
+            val probe = (bestBpm + 0.1 * k).coerceIn(minBpm, maxBpm)
             val s = combScore(probe)
             if (s > bestScore) {
                 bestScore = s
                 bestBpm = probe
             }
-            probe += 0.2
         }
 
-        val medScore = median(scoreValues.map { it }) + 1e-9
-        val confidence = ((bestScore / medScore - 1.0) / 5.0).coerceIn(0.0, 1.0)
+        val medScore = median(gridScores.map { it }) + 1e-9
+        val confidence = ((bestScore / medScore - 1.0) / 4.0).coerceIn(0.0, 1.0)
         val topCandidates =
-            (peaks.ifEmpty { listOf(bestCoarse) })
+            (peaks.ifEmpty { listOf(bestBpm to bestScore) })
                 .sortedByDescending { it.second }
                 .take(8)
                 .map { (b, s) -> AutomixTempoCandidate(bpm = b, strength = (s / bestScore).coerceIn(0.0, 1.0)) }
@@ -222,7 +227,33 @@ object AutomixEngine {
             confidence = confidence,
             analyzedFrames = n,
             candidates = topCandidates,
+            source = profile.source,
         )
+    }
+
+    /** Pick the best-fitting transition style from real tempo spread and rhythmic confidence. */
+    fun selectBestTransitionMode(
+        requestedMode: AutomixTransitionMode,
+        outgoingBpm: Double,
+        incomingBpm: Double,
+        outgoingConfidence: Double,
+        incomingConfidence: Double,
+        bothAnalyzed: Boolean,
+    ): Pair<AutomixTransitionMode, String> {
+        if (requestedMode != AutomixTransitionMode.AUTO) {
+            return requestedMode to "manual"
+        }
+        if (!bothAnalyzed || outgoingBpm <= 0.0 || incomingBpm <= 0.0) {
+            return AutomixTransitionMode.SMOOTH_BLEND to "awaiting_analysis"
+        }
+        val spread = abs(ln(outgoingBpm / incomingBpm))
+        val minConfidence = min(outgoingConfidence, incomingConfidence)
+        return when {
+            spread <= 0.06 && minConfidence >= 0.35 -> AutomixTransitionMode.STEM_AWARE to "matched_tempo_beat"
+            spread <= 0.14 && minConfidence >= 0.30 -> AutomixTransitionMode.PHRASE_CUT to "moderate_tempo_phrase"
+            spread > 0.14 -> AutomixTransitionMode.SMOOTH_BLEND to "wide_tempo_smooth"
+            else -> AutomixTransitionMode.SMOOTH_BLEND to "low_rhythm_confidence"
+        }
     }
 
     /** Normalized autocorrelation peaks in [MIN_TEMPO_BPM, MAX_TEMPO_BPM]. */
@@ -802,9 +833,10 @@ object AutomixEngine {
         val slice = onset.copyOfRange(startIdx, endIdx)
         val floorVal = percentile(slice.map { it.toDouble() }, 65.0)
         val peakTimes = mutableListOf<Double>()
-        var lastPeak = -4
+        val minPeakGap = max(3, (0.075 / frameSeconds).roundToInt())
+        var lastPeak = -minPeakGap - 1
         for (i in 1 until slice.lastIndex) {
-            if (slice[i] >= floorVal && slice[i] > slice[i - 1] && slice[i] >= slice[i + 1] && i - lastPeak >= 3) {
+            if (slice[i] >= floorVal && slice[i] > slice[i - 1] && slice[i] >= slice[i + 1] && i - lastPeak >= minPeakGap) {
                 peakTimes += i * frameSeconds
                 lastPeak = i
             }
@@ -936,6 +968,7 @@ object AutomixEngine {
                 )
             }
 
+            AutomixTransitionMode.AUTO,
             AutomixTransitionMode.STEM_AWARE -> {
                 val cueBar = (report.incomingCueBar / scale).coerceIn(2.0f, 7.5f)
                 val incomingBedEnd = min(7.5f, cueBar + 0.25f)
@@ -1049,43 +1082,80 @@ object AutomixEngine {
         val outDuration = (outgoingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: outgoingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
         val inDuration = (incomingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: incomingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
 
-        val outHasTempoAudio = outgoingProfile != null && outgoingProfile.capturedFrames >= 80
-        val inHasTempoAudio = incomingProfile != null && incomingProfile.capturedFrames >= 80
+        val outMinFrames = outgoingProfile?.let { max(80, (4.0 / it.frameSeconds.coerceAtLeast(0.005)).roundToInt()) } ?: Int.MAX_VALUE
+        val inMinFrames = incomingProfile?.let { max(80, (4.0 / it.frameSeconds.coerceAtLeast(0.005)).roundToInt()) } ?: Int.MAX_VALUE
+        val outHasTempoAudio = outgoingProfile != null && outgoingProfile.capturedFrames >= outMinFrames
+        val inHasTempoAudio = incomingProfile != null && incomingProfile.capturedFrames >= inMinFrames
         val usedCaptured = outgoingProfile?.hasCapturedAudio == true || incomingProfile?.hasCapturedAudio == true
 
-        // Step 1: Analyze and cache each track's canonical BPM independently so the same song
-        // keeps a stable BPM regardless of which track follows it.
+        // Step 1: Analyze and cache each track's canonical BPM independently.
+        // PRE_SCANNED results always win over partial LIVE_CAPTURE snippets.
         val existingOutTempo = AutomixAnalysisStore.getCachedTempo(outgoingSong.id)
+        val shouldAnalyzeOut =
+            outHasTempoAudio &&
+                (
+                    existingOutTempo == null ||
+                        (outgoingProfile.source == AutomixTempoSource.PRE_SCANNED && existingOutTempo.source != AutomixTempoSource.PRE_SCANNED) ||
+                        (
+                            outgoingProfile.source == existingOutTempo.source &&
+                                outgoingProfile.capturedFrames >= existingOutTempo.analyzedFrames + 400
+                        )
+                )
         val outCachedTempo =
-            if (outHasTempoAudio &&
-                (existingOutTempo == null || existingOutTempo.analyzedFrames < 400 || outgoingProfile.capturedFrames >= existingOutTempo.analyzedFrames + 160)
-            ) {
+            if (shouldAnalyzeOut) {
                 estimateTrackTempo(outgoingProfile)?.let { AutomixAnalysisStore.saveCachedTempo(outgoingSong.id, it) } ?: existingOutTempo
             } else {
                 existingOutTempo
             }
+
         val existingInTempo = AutomixAnalysisStore.getCachedTempo(incomingSong.id)
+        val shouldAnalyzeIn =
+            inHasTempoAudio &&
+                (
+                    existingInTempo == null ||
+                        (incomingProfile.source == AutomixTempoSource.PRE_SCANNED && existingInTempo.source != AutomixTempoSource.PRE_SCANNED) ||
+                        (
+                            incomingProfile.source == existingInTempo.source &&
+                                incomingProfile.capturedFrames >= existingInTempo.analyzedFrames + 400
+                        )
+                )
         val inCachedTempo =
-            if (inHasTempoAudio &&
-                (existingInTempo == null || existingInTempo.analyzedFrames < 400 || incomingProfile.capturedFrames >= existingInTempo.analyzedFrames + 160)
-            ) {
+            if (shouldAnalyzeIn) {
                 estimateTrackTempo(incomingProfile)?.let { AutomixAnalysisStore.saveCachedTempo(incomingSong.id, it) } ?: existingInTempo
             } else {
                 existingInTempo
             }
 
-        // Step 2: Build the transition plan from the locked per-track BPMs (applying only octave
-        // alignment to the incoming track when both tracks have real BPM estimates).
-        val outBpm = outCachedTempo?.bpm ?: inCachedTempo?.bpm ?: TEMPO_CENTRALITY_BPM
-        val rawInBpm = inCachedTempo?.bpm ?: outBpm
-        val inBpm =
-            if (outCachedTempo != null && inCachedTempo != null) {
-                octaveAlignedBpm(outBpm, rawInBpm).coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
+        val outTempoSource = outCachedTempo?.source ?: AutomixTempoSource.PENDING
+        val inTempoSource = inCachedTempo?.source ?: AutomixTempoSource.PENDING
+        val bothAnalyzed = outCachedTempo != null && inCachedTempo != null
+
+        // Step 2: Keep displayed BPMs strictly independent and honest (0.0 = PENDING, never copied from the other track).
+        val reportedOutBpm = outCachedTempo?.bpm ?: 0.0
+        val reportedRawInBpm = inCachedTempo?.bpm ?: 0.0
+        val planOutBpm = outCachedTempo?.bpm ?: inCachedTempo?.bpm ?: TEMPO_CENTRALITY_BPM
+        val planInBpm =
+            if (bothAnalyzed) {
+                octaveAlignedBpm(planOutBpm, inCachedTempo.bpm).coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
             } else {
-                rawInBpm
+                planOutBpm
             }
-        val outCandidates = outCachedTempo?.candidates ?: listOf(AutomixTempoCandidate(outBpm, 1.0))
-        val inCandidates = inCachedTempo?.candidates ?: listOf(AutomixTempoCandidate(inBpm, 1.0))
+        val reportedInBpm = if (inCachedTempo != null) planInBpm else 0.0
+        val outConfidence = outCachedTempo?.confidence ?: 0.0
+        val inConfidence = inCachedTempo?.confidence ?: 0.0
+        val outCandidates = outCachedTempo?.candidates ?: emptyList()
+        val inCandidates = inCachedTempo?.candidates ?: emptyList()
+
+        // Step 3: Select the best-fitting transition style when AUTO mode is active.
+        val (selectedMode, selectionReason) =
+            selectBestTransitionMode(
+                requestedMode = mode,
+                outgoingBpm = planOutBpm,
+                incomingBpm = planInBpm,
+                outgoingConfidence = outConfidence,
+                incomingConfidence = inConfidence,
+                bothAnalyzed = bothAnalyzed,
+            )
 
         val outFlux = if (outgoingProfile != null) computeMultiBandFluxOnset(outgoingProfile) else FloatArray(0)
         val inFlux = if (incomingProfile != null) computeMultiBandFluxOnset(incomingProfile) else FloatArray(0)
@@ -1095,7 +1165,7 @@ object AutomixEngine {
                 onset = outFlux,
                 sampleRate = outgoingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = outgoingProfile?.hopLength ?: ONSET_HOP_LENGTH,
-                tempoBpm = outBpm,
+                tempoBpm = planOutBpm,
                 durationSeconds = outDuration,
             )
         val inBeats =
@@ -1103,7 +1173,7 @@ object AutomixEngine {
                 onset = inFlux,
                 sampleRate = incomingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = incomingProfile?.hopLength ?: ONSET_HOP_LENGTH,
-                tempoBpm = inBpm,
+                tempoBpm = planInBpm,
                 durationSeconds = inDuration,
             )
 
@@ -1123,19 +1193,24 @@ object AutomixEngine {
         val outCue = chooseCue(outCueCandidates, outBeats, outgoing = true, transitionBeats = transitionBeats)
         val inCue = chooseCue(inCueCandidates, inBeats, outgoing = false, transitionBeats = transitionBeats)
 
-        val rawTransitionSec = transitionBeats * (60.0 / outBpm)
+        val rawTransitionSec = transitionBeats * (60.0 / planOutBpm)
         val maxAllowedSec = min(outDuration * 0.45, inDuration * 0.45).coerceAtLeast(3.0)
         val transitionDuration = rawTransitionSec.coerceIn(3.0, min(28.0, maxAllowedSec))
         val outStart = (outCue.snappedSeconds - transitionDuration).coerceIn(0.0, max(0.0, outDuration - transitionDuration))
         val inStart = (inCue.snappedSeconds - transitionDuration * 0.5).coerceIn(0.0, max(0.0, inDuration - transitionDuration))
-        val stretchRate = (outBpm / inBpm).coerceIn(CUE_VOCAL_MIN_PLAYBACK_RATE, CUE_VOCAL_MAX_PLAYBACK_RATE)
+        val stretchRate =
+            if (bothAnalyzed && selectedMode != AutomixTransitionMode.SMOOTH_BLEND) {
+                (planOutBpm / planInBpm).coerceIn(CUE_VOCAL_MIN_PLAYBACK_RATE, CUE_VOCAL_MAX_PLAYBACK_RATE)
+            } else {
+                1.0
+            }
         val cueBar = ((bars * 0.5f) + 0.5f * ((inCue.snappedSeconds - inStart) / transitionDuration).toFloat().coerceIn(0f, 1f) - 0.25f)
             .coerceIn(bars * 0.35f, bars * 0.85f)
 
         val vocalHandoff =
             detectVocalHandoff(
                 vocalBandDb = outgoingProfile?.vocalBandDb ?: FloatArray(0),
-                frameSeconds = outgoingProfile?.frameSeconds ?: 0.025,
+                frameSeconds = outgoingProfile?.frameSeconds ?: 0.01,
                 transitionStartSeconds = outStart,
                 transitionDurationSeconds = transitionDuration,
                 transitionBars = bars,
@@ -1143,8 +1218,8 @@ object AutomixEngine {
 
         val tempoMap =
             buildTempoMap(
-                outgoingBpm = outBpm,
-                incomingBpm = inBpm,
+                outgoingBpm = planOutBpm,
+                incomingBpm = if (bothAnalyzed && selectedMode != AutomixTransitionMode.SMOOTH_BLEND) planInBpm else planOutBpm,
                 transitionStartSeconds = inStart,
                 cueTargetSeconds = inCue.snappedSeconds,
                 releaseDurationSeconds = releaseDurationSeconds,
@@ -1152,14 +1227,14 @@ object AutomixEngine {
         val vocalReveal =
             detectNextVocalLineStart(
                 vocalBandDb = incomingProfile?.vocalBandDb ?: FloatArray(0),
-                frameSeconds = incomingProfile?.frameSeconds ?: 0.025,
+                frameSeconds = incomingProfile?.frameSeconds ?: 0.01,
                 releaseEndSeconds = inStart + transitionDuration + releaseDurationSeconds,
             )
         val cueVocalEntry =
             planCueSynchronousVocalEntry(
                 incomingVocalDb = incomingProfile?.vocalBandDb ?: FloatArray(0),
                 outgoingVocalDb = outgoingProfile?.vocalBandDb ?: FloatArray(0),
-                frameSeconds = incomingProfile?.frameSeconds ?: outgoingProfile?.frameSeconds ?: 0.025,
+                frameSeconds = incomingProfile?.frameSeconds ?: outgoingProfile?.frameSeconds ?: 0.01,
                 incomingCueSeconds = inCue.snappedSeconds,
                 incomingTransitionStartSeconds = inStart,
                 incomingTransitionEndSeconds = inStart + transitionDuration,
@@ -1173,7 +1248,7 @@ object AutomixEngine {
                 onset = outFlux,
                 sampleRate = outgoingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = outgoingProfile?.hopLength ?: ONSET_HOP_LENGTH,
-                bpm = outBpm,
+                bpm = planOutBpm,
                 windowStartSeconds = outStart,
                 transitionDurationSeconds = transitionDuration,
             )
@@ -1182,7 +1257,7 @@ object AutomixEngine {
                 onset = inFlux,
                 sampleRate = incomingProfile?.sampleRate ?: ANALYSIS_SAMPLE_RATE,
                 hopLength = incomingProfile?.hopLength ?: ONSET_HOP_LENGTH,
-                bpm = inBpm,
+                bpm = planInBpm,
                 windowStartSeconds = inStart,
                 transitionDurationSeconds = transitionDuration,
             )
@@ -1196,10 +1271,14 @@ object AutomixEngine {
             (10.0.pow(-OUTGOING_FILL_TARGET_DB_BELOW_INCOMING / 20.0)).toFloat()
                 .coerceIn(OUTGOING_FILL_MIN_GAIN, OUTGOING_FILL_MAX_GAIN)
 
-        val outDriftFail = outHasTempoAudio && !outQa.passed
-        val inDriftFail = inHasTempoAudio && !inQa.passed
+        val outDriftFail = outHasTempoAudio && !outQa.passed && selectedMode != AutomixTransitionMode.SMOOTH_BLEND
+        val inDriftFail = inHasTempoAudio && !inQa.passed && selectedMode != AutomixTransitionMode.SMOOTH_BLEND
         val driftFailure = qualityGateEnabled && (outDriftFail || inDriftFail)
-        val tempoSpreadFailure = qualityGateEnabled && outCachedTempo != null && inCachedTempo != null && abs(ln(outBpm / inBpm)) > 0.28
+        val tempoSpreadFailure =
+            qualityGateEnabled &&
+                bothAnalyzed &&
+                selectedMode != AutomixTransitionMode.SMOOTH_BLEND &&
+                abs(ln(planOutBpm / planInBpm)) > 0.28
         val qaPassed = !driftFailure && !tempoSpreadFailure
         val fallbackReason =
             when {
@@ -1217,14 +1296,21 @@ object AutomixEngine {
             incomingTitle = incomingSong.title,
             incomingArtist = incomingSong.artists.joinToString { it.name },
             incomingDurationSeconds = inDuration,
-            mode = mode,
+            mode = selectedMode,
+            requestedMode = mode,
+            selectionReason = selectionReason,
             usedCapturedAudio = usedCaptured,
             transitionBeats = transitionBeats,
             transitionBars = bars,
             transitionDurationSeconds = transitionDuration,
-            outgoingEstimatedBpm = outBpm,
-            incomingEstimatedBpm = inBpm,
-            incomingMatchedBpm = inBpm * stretchRate,
+            outgoingEstimatedBpm = reportedOutBpm,
+            incomingEstimatedBpm = reportedInBpm,
+            incomingRawBpm = reportedRawInBpm,
+            outgoingBpmConfidence = outConfidence,
+            incomingBpmConfidence = inConfidence,
+            outgoingTempoSource = outTempoSource,
+            incomingTempoSource = inTempoSource,
+            incomingMatchedBpm = if (bothAnalyzed) planInBpm * stretchRate else 0.0,
             incomingTimeStretchRate = stretchRate,
             outgoingCueCandidateSeconds = outCue.candidateSeconds,
             outgoingCueSnappedSeconds = outCue.snappedSeconds,

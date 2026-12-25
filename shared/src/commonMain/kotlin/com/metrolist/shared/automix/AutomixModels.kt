@@ -8,9 +8,16 @@ package com.metrolist.shared.automix
 import com.metrolist.shared.model.SongItem
 
 enum class AutomixTransitionMode {
+    AUTO,
     STEM_AWARE,
     SMOOTH_BLEND,
     PHRASE_CUT,
+}
+
+enum class AutomixTempoSource {
+    PRE_SCANNED,
+    LIVE_CAPTURE,
+    PENDING,
 }
 
 enum class AutomixCueSource {
@@ -47,6 +54,7 @@ data class AutomixCachedTempo(
     val confidence: Double,
     val analyzedFrames: Int,
     val candidates: List<AutomixTempoCandidate>,
+    val source: AutomixTempoSource = AutomixTempoSource.LIVE_CAPTURE,
 )
 
 data class AutomixBeatAnalysis(
@@ -151,9 +159,10 @@ data class AutomixTrackProfile(
     val vocalBandDb: FloatArray,
     val highBandDb: FloatArray,
     val capturedFrames: Int,
+    val source: AutomixTempoSource = AutomixTempoSource.LIVE_CAPTURE,
 ) {
     val frameSeconds: Double get() = hopLength.toDouble() / sampleRate.coerceAtLeast(1)
-    val hasCapturedAudio: Boolean get() = capturedFrames >= 16
+    val hasCapturedAudio: Boolean get() = capturedFrames >= 40
 }
 
 data class AutomixAnalysisReport(
@@ -166,12 +175,19 @@ data class AutomixAnalysisReport(
     val incomingArtist: String,
     val incomingDurationSeconds: Double,
     val mode: AutomixTransitionMode,
+    val requestedMode: AutomixTransitionMode = mode,
+    val selectionReason: String = "manual",
     val usedCapturedAudio: Boolean,
     val transitionBeats: Int,
     val transitionBars: Int,
     val transitionDurationSeconds: Double,
     val outgoingEstimatedBpm: Double,
     val incomingEstimatedBpm: Double,
+    val incomingRawBpm: Double = incomingEstimatedBpm,
+    val outgoingBpmConfidence: Double = 0.0,
+    val incomingBpmConfidence: Double = 0.0,
+    val outgoingTempoSource: AutomixTempoSource = AutomixTempoSource.PENDING,
+    val incomingTempoSource: AutomixTempoSource = AutomixTempoSource.PENDING,
     val incomingMatchedBpm: Double,
     val incomingTimeStretchRate: Double,
     val outgoingCueCandidateSeconds: Double,

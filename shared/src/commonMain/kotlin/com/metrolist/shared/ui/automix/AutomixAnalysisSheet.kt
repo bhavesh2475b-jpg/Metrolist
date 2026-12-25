@@ -58,10 +58,14 @@ import com.metrolist.shared.automix.AutomixCueSource
 import com.metrolist.shared.automix.AutomixDrumGridQa
 import com.metrolist.shared.automix.AutomixLiveState
 import com.metrolist.shared.automix.AutomixReportJson
+import com.metrolist.shared.automix.AutomixTempoSource
+import com.metrolist.shared.automix.AutomixTransitionMode
 import com.metrolist.shared.automix.automixPreviewGainAt
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.automix_analysis_title
+import com.metrolist.shared.generated.resources.automix_bpm_pending
 import com.metrolist.shared.generated.resources.automix_bpm_value
+import com.metrolist.shared.generated.resources.automix_bpm_with_raw
 import com.metrolist.shared.generated.resources.automix_card_drum_qa
 import com.metrolist.shared.generated.resources.automix_card_tempo
 import com.metrolist.shared.generated.resources.automix_card_timeline
@@ -72,6 +76,7 @@ import com.metrolist.shared.generated.resources.automix_cue_structural
 import com.metrolist.shared.generated.resources.automix_fallback_drum_drift
 import com.metrolist.shared.generated.resources.automix_fallback_tempo_spread
 import com.metrolist.shared.generated.resources.automix_label_attacks
+import com.metrolist.shared.generated.resources.automix_label_confidence
 import com.metrolist.shared.generated.resources.automix_label_cue_source
 import com.metrolist.shared.generated.resources.automix_label_cue_sync_vocal
 import com.metrolist.shared.generated.resources.automix_label_incoming
@@ -87,6 +92,7 @@ import com.metrolist.shared.generated.resources.automix_label_passed
 import com.metrolist.shared.generated.resources.automix_label_rejected
 import com.metrolist.shared.generated.resources.automix_label_release
 import com.metrolist.shared.generated.resources.automix_label_reveal_lead
+import com.metrolist.shared.generated.resources.automix_label_selected_style
 import com.metrolist.shared.generated.resources.automix_label_stretch_rate
 import com.metrolist.shared.generated.resources.automix_label_vocal_handoff_bar
 import com.metrolist.shared.generated.resources.automix_label_vocal_rise
@@ -95,13 +101,27 @@ import com.metrolist.shared.generated.resources.automix_legend_cue
 import com.metrolist.shared.generated.resources.automix_legend_in
 import com.metrolist.shared.generated.resources.automix_legend_out
 import com.metrolist.shared.generated.resources.automix_legend_vocal
+import com.metrolist.shared.generated.resources.automix_mode_auto
+import com.metrolist.shared.generated.resources.automix_mode_phrase_cut
+import com.metrolist.shared.generated.resources.automix_mode_smooth_blend
+import com.metrolist.shared.generated.resources.automix_mode_stem_aware
 import com.metrolist.shared.generated.resources.automix_no_pair
 import com.metrolist.shared.generated.resources.automix_note_dsp
+import com.metrolist.shared.generated.resources.automix_percent_value
 import com.metrolist.shared.generated.resources.automix_rate_value
 import com.metrolist.shared.generated.resources.automix_raw_json
 import com.metrolist.shared.generated.resources.automix_reanalyze
+import com.metrolist.shared.generated.resources.automix_reason_awaiting
+import com.metrolist.shared.generated.resources.automix_reason_low_conf
+import com.metrolist.shared.generated.resources.automix_reason_manual
+import com.metrolist.shared.generated.resources.automix_reason_matched
+import com.metrolist.shared.generated.resources.automix_reason_phrase
+import com.metrolist.shared.generated.resources.automix_reason_wide
 import com.metrolist.shared.generated.resources.automix_source_captured
 import com.metrolist.shared.generated.resources.automix_source_estimated
+import com.metrolist.shared.generated.resources.automix_source_live
+import com.metrolist.shared.generated.resources.automix_source_pending
+import com.metrolist.shared.generated.resources.automix_source_prescanned
 import com.metrolist.shared.generated.resources.automix_status_analyzing
 import com.metrolist.shared.generated.resources.automix_status_capturing
 import com.metrolist.shared.generated.resources.automix_status_fallback
@@ -109,6 +129,8 @@ import com.metrolist.shared.generated.resources.automix_status_ready
 import com.metrolist.shared.generated.resources.automix_tempo_release_value
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Detailed Automix Analysis sheet displaying tempo pairing, cue alignment,
@@ -304,17 +326,49 @@ fun AutomixAnalysisSheetContent(
 
         // Tempo & beat grid card.
         AnalysisCard(title = stringResource(Res.string.automix_card_tempo)) {
+            val outPending = report.outgoingTempoSource == AutomixTempoSource.PENDING || report.outgoingEstimatedBpm <= 0.0
+            val inPending = report.incomingTempoSource == AutomixTempoSource.PENDING || report.incomingEstimatedBpm <= 0.0
+            val outBpmLabel =
+                if (outPending) {
+                    stringResource(Res.string.automix_bpm_pending)
+                } else {
+                    stringResource(Res.string.automix_bpm_value, formatTenths(report.outgoingEstimatedBpm))
+                }
+            val inBpmLabel =
+                when {
+                    inPending -> stringResource(Res.string.automix_bpm_pending)
+                    report.incomingRawBpm > 0.0 && abs(report.incomingRawBpm - report.incomingEstimatedBpm) >= 0.5 ->
+                        stringResource(
+                            Res.string.automix_bpm_with_raw,
+                            formatTenths(report.incomingEstimatedBpm),
+                            formatTenths(report.incomingRawBpm),
+                        )
+                    else -> stringResource(Res.string.automix_bpm_value, formatTenths(report.incomingEstimatedBpm))
+                }
             MetricRow(
-                stringResource(Res.string.automix_label_outgoing),
-                stringResource(Res.string.automix_bpm_value, formatTenths(report.outgoingEstimatedBpm)),
+                stringResource(Res.string.automix_label_selected_style),
+                "${modeLabel(report.mode)} · ${selectionReasonLabel(report.selectionReason)}",
             )
-            MetricRow(
-                stringResource(Res.string.automix_label_incoming),
-                stringResource(Res.string.automix_bpm_value, formatTenths(report.incomingEstimatedBpm)),
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+            TrackTempoRow(
+                label = stringResource(Res.string.automix_label_outgoing),
+                bpmText = outBpmLabel,
+                source = report.outgoingTempoSource,
+                confidence = report.outgoingBpmConfidence,
+            )
+            TrackTempoRow(
+                label = stringResource(Res.string.automix_label_incoming),
+                bpmText = inBpmLabel,
+                source = report.incomingTempoSource,
+                confidence = report.incomingBpmConfidence,
             )
             MetricRow(
                 stringResource(Res.string.automix_label_matched_bpm),
-                stringResource(Res.string.automix_bpm_value, formatTenths(report.incomingMatchedBpm)),
+                if (report.incomingMatchedBpm > 0.0) {
+                    stringResource(Res.string.automix_bpm_value, formatTenths(report.incomingMatchedBpm))
+                } else {
+                    stringResource(Res.string.automix_bpm_pending)
+                },
             )
             MetricRow(
                 stringResource(Res.string.automix_label_stretch_rate),
@@ -517,6 +571,106 @@ private fun MetricRow(
         )
     }
 }
+
+@Composable
+private fun TrackTempoRow(
+    label: String,
+    bpmText: String,
+    source: AutomixTempoSource,
+    confidence: Double,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TempoSourceBadge(source = source)
+            }
+            Text(
+                text = bpmText,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        if (source != AutomixTempoSource.PENDING) {
+            val confPercent = (confidence.coerceIn(0.0, 1.0) * 100.0).roundToInt()
+            Text(
+                text =
+                    "${stringResource(Res.string.automix_label_confidence)}: " +
+                        stringResource(Res.string.automix_percent_value, confPercent),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TempoSourceBadge(source: AutomixTempoSource) {
+    val label =
+        when (source) {
+            AutomixTempoSource.PRE_SCANNED -> stringResource(Res.string.automix_source_prescanned)
+            AutomixTempoSource.LIVE_CAPTURE -> stringResource(Res.string.automix_source_live)
+            AutomixTempoSource.PENDING -> stringResource(Res.string.automix_source_pending)
+        }
+    val container =
+        when (source) {
+            AutomixTempoSource.PRE_SCANNED -> MaterialTheme.colorScheme.primaryContainer
+            AutomixTempoSource.LIVE_CAPTURE -> MaterialTheme.colorScheme.secondaryContainer
+            AutomixTempoSource.PENDING -> MaterialTheme.colorScheme.surfaceContainerHighest
+        }
+    val content =
+        when (source) {
+            AutomixTempoSource.PRE_SCANNED -> MaterialTheme.colorScheme.onPrimaryContainer
+            AutomixTempoSource.LIVE_CAPTURE -> MaterialTheme.colorScheme.onSecondaryContainer
+            AutomixTempoSource.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = container,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = content,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun modeLabel(mode: AutomixTransitionMode): String =
+    when (mode) {
+        AutomixTransitionMode.AUTO -> stringResource(Res.string.automix_mode_auto)
+        AutomixTransitionMode.STEM_AWARE -> stringResource(Res.string.automix_mode_stem_aware)
+        AutomixTransitionMode.SMOOTH_BLEND -> stringResource(Res.string.automix_mode_smooth_blend)
+        AutomixTransitionMode.PHRASE_CUT -> stringResource(Res.string.automix_mode_phrase_cut)
+    }
+
+@Composable
+private fun selectionReasonLabel(reason: String): String =
+    when (reason) {
+        "matched_tempo_beat" -> stringResource(Res.string.automix_reason_matched)
+        "moderate_tempo_phrase" -> stringResource(Res.string.automix_reason_phrase)
+        "wide_tempo_smooth" -> stringResource(Res.string.automix_reason_wide)
+        "low_rhythm_confidence" -> stringResource(Res.string.automix_reason_low_conf)
+        "awaiting_analysis" -> stringResource(Res.string.automix_reason_awaiting)
+        else -> stringResource(Res.string.automix_reason_manual)
+    }
 
 @Composable
 private fun DrumQaColumn(

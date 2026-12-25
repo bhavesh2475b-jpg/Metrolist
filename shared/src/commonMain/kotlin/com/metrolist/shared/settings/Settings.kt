@@ -580,7 +580,7 @@ class Settings(
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
     var automixEnabled by preference(AutomixEnabledKey, false)
-    var automixTransitionMode by preference(AutomixTransitionModeKey, AutomixTransitionMode.STEM_AWARE)
+    var automixTransitionMode by preference(AutomixTransitionModeKey, AutomixTransitionMode.AUTO)
     var automixTransitionBars by preference(AutomixTransitionBarsKey, AutomixEngine.DEFAULT_TRANSITION_BARS)
     var automixTempoMatching by preference(AutomixTempoMatchingKey, true)
     var automixVocalAware by preference(AutomixVocalAwareKey, true)

@@ -34,8 +34,14 @@ object AutomixAnalysisStore {
         if (!profile.hasCapturedAudio) return
         synchronized(profileLock) {
             val existing = profiles[profile.songId]
-            // Never overwrite a longer acoustic capture with a shorter preload/re-seek snippet.
-            if (existing != null && profile.capturedFrames < existing.capturedFrames) return
+            val replace =
+                when {
+                    existing == null -> true
+                    profile.source == AutomixTempoSource.PRE_SCANNED && existing.source != AutomixTempoSource.PRE_SCANNED -> true
+                    existing.source == AutomixTempoSource.PRE_SCANNED && profile.source != AutomixTempoSource.PRE_SCANNED -> false
+                    else -> profile.capturedFrames >= existing.capturedFrames
+                }
+            if (!replace) return
             profiles[profile.songId] = profile
             while (profiles.size > MAX_CACHED_PROFILES) {
                 val oldestKey = profiles.entries.firstOrNull()?.key ?: break
@@ -54,6 +60,11 @@ object AutomixAnalysisStore {
             tempoCache[songId]
         }
 
+    fun hasPreScannedTempo(songId: String): Boolean =
+        synchronized(profileLock) {
+            tempoCache[songId]?.source == AutomixTempoSource.PRE_SCANNED
+        }
+
     fun saveCachedTempo(
         songId: String,
         tempo: AutomixCachedTempo,
@@ -63,9 +74,10 @@ object AutomixAnalysisStore {
             val shouldReplace =
                 when {
                     existing == null -> true
-                    existing.analyzedFrames < 400 && tempo.analyzedFrames > existing.analyzedFrames -> true
-                    tempo.analyzedFrames >= existing.analyzedFrames + 160 && tempo.confidence >= existing.confidence - 0.1 -> true
-                    tempo.analyzedFrames >= existing.analyzedFrames && tempo.confidence > existing.confidence + 0.15 -> true
+                    tempo.source == AutomixTempoSource.PRE_SCANNED && existing.source != AutomixTempoSource.PRE_SCANNED -> true
+                    existing.source == AutomixTempoSource.PRE_SCANNED && tempo.source != AutomixTempoSource.PRE_SCANNED -> false
+                    tempo.analyzedFrames >= existing.analyzedFrames + 400 && tempo.confidence >= existing.confidence - 0.1 -> true
+                    tempo.confidence > existing.confidence + 0.15 && tempo.analyzedFrames >= 800 -> true
                     else -> false
                 }
             val chosen = if (existing == null || shouldReplace) tempo else existing

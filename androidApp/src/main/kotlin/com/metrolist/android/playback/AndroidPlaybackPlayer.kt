@@ -132,6 +132,12 @@ interface AndroidPlaybackPlayer {
 
     fun flushAutomixProfiles() {}
 
+    suspend fun preScanAutomixTrack(
+        songId: String,
+        resource: PlaybackResource,
+        durationSeconds: Double,
+    ): Boolean = false
+
     fun startNextPlayback(): Boolean
 
     fun holdNextPlaybackAtStart()

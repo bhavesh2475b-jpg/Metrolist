@@ -304,6 +304,10 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
             val automixModeChoices =
                     listOf(
                         SettingsChoice(
+                            AutomixTransitionMode.AUTO.name,
+                            stringResource(Res.string.automix_mode_auto),
+                        ),
+                        SettingsChoice(
                             AutomixTransitionMode.STEM_AWARE.name,
                             stringResource(Res.string.automix_mode_stem_aware),
                         ),

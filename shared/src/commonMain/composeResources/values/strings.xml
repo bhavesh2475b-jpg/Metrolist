@@ -6199,4 +6199,19 @@
     <string name="automix_legend_cue">Cue</string>
     <string name="automix_legend_vocal">Vocal</string>
     <string name="automix_note_dsp">Note: Uses native Kotlin DSP analysis instead of offline Python PyTorch/Demucs models.</string>
+    <string name="automix_mode_auto">Auto (best fit)</string>
+    <string name="automix_bpm_pending">Pending</string>
+    <string name="automix_bpm_with_raw">%1$s BPM (raw %2$s)</string>
+    <string name="automix_source_prescanned">Pre-scanned</string>
+    <string name="automix_source_live">Live audio</string>
+    <string name="automix_source_pending">Pending</string>
+    <string name="automix_label_selected_style">Selected style</string>
+    <string name="automix_label_confidence">Confidence</string>
+    <string name="automix_reason_matched">Close tempo and strong beat</string>
+    <string name="automix_reason_phrase">Moderate tempo difference</string>
+    <string name="automix_reason_wide">Wide tempo difference</string>
+    <string name="automix_reason_low_conf">Soft or irregular rhythm</string>
+    <string name="automix_reason_awaiting">Waiting for analysis</string>
+    <string name="automix_reason_manual">Manual selection</string>
+    <string name="automix_percent_value">%1$d%%</string>
 </resources>

@@ -41,12 +41,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.automix.AutomixLiveState
+import com.metrolist.shared.automix.AutomixTempoSource
 import com.metrolist.shared.automix.AutomixTransitionPhase
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.automix_band_high
 import com.metrolist.shared.generated.resources.automix_band_low
 import com.metrolist.shared.generated.resources.automix_band_mid
 import com.metrolist.shared.generated.resources.automix_bar_progress
+import com.metrolist.shared.generated.resources.automix_bpm_pending
 import com.metrolist.shared.generated.resources.automix_bpm_value
 import com.metrolist.shared.generated.resources.automix_phase_analyzing
 import com.metrolist.shared.generated.resources.automix_phase_bass_swap
@@ -180,10 +182,20 @@ fun AutomixTransitionOverlay(
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
+                    val outBpmText =
+                        if (report.outgoingTempoSource != AutomixTempoSource.PENDING && report.outgoingEstimatedBpm > 0.0) {
+                            stringResource(Res.string.automix_bpm_value, formatWhole(report.outgoingEstimatedBpm))
+                        } else {
+                            stringResource(Res.string.automix_bpm_pending)
+                        }
+                    val inBpmText =
+                        if (report.incomingTempoSource != AutomixTempoSource.PENDING && report.incomingEstimatedBpm > 0.0) {
+                            stringResource(Res.string.automix_bpm_value, formatWhole(report.incomingEstimatedBpm))
+                        } else {
+                            stringResource(Res.string.automix_bpm_pending)
+                        }
                     Text(
-                        text =
-                            "${stringResource(Res.string.automix_bpm_value, formatWhole(report.outgoingEstimatedBpm))} → " +
-                                stringResource(Res.string.automix_bpm_value, formatWhole(report.incomingEstimatedBpm)),
+                        text = "$outBpmText → $inBpmText",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
