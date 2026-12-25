@@ -116,12 +116,11 @@ class AutomixPcmCaptureStoreTest {
             assertEquals(12_000L, hit.capturedDurationMs)
 
             val analysis =
-                BeatKeyPhraseAnalyzer().analyze(
+                BeatKeyPhraseAnalyzer().analyzePcm16(
                     songId = "wrap_120",
-                    pcmSamples = hit.source.samples,
+                    samples = hit.source.samples,
                     sampleRateHz = hit.source.sampleRateHz,
                     channelCount = hit.source.channelCount,
-                    durationMs = hit.capturedDurationMs,
                 )
             val bpm = analysis.beatGrid?.bpm ?: 0f
             assertTrue("Expected ~120 BPM from wrapped 48kHz stereo ring buffer, got $bpm", abs(bpm - 120f) <= 2.5f)
