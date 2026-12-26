@@ -57,12 +57,24 @@ import com.metrolist.shared.automix.AutomixAnalysisStatus
 import com.metrolist.shared.automix.AutomixCueSource
 import com.metrolist.shared.automix.AutomixDrumGridQa
 import com.metrolist.shared.automix.AutomixLiveState
+import com.metrolist.shared.automix.AutomixEngine
 import com.metrolist.shared.automix.AutomixReportJson
 import com.metrolist.shared.automix.AutomixTempoSource
 import com.metrolist.shared.automix.AutomixTransitionMode
 import com.metrolist.shared.automix.automixPreviewGainAt
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.automix_analysis_title
+import com.metrolist.shared.generated.resources.automix_bars_auto_value
+import com.metrolist.shared.generated.resources.automix_bars_reason_build
+import com.metrolist.shared.generated.resources.automix_bars_reason_club
+import com.metrolist.shared.generated.resources.automix_bars_reason_extended
+import com.metrolist.shared.generated.resources.automix_bars_reason_groove
+import com.metrolist.shared.generated.resources.automix_bars_reason_phrase
+import com.metrolist.shared.generated.resources.automix_bars_reason_short_cut
+import com.metrolist.shared.generated.resources.automix_bars_reason_track_cap
+import com.metrolist.shared.generated.resources.automix_bars_reason_vocal
+import com.metrolist.shared.generated.resources.automix_bars_reason_wash
+import com.metrolist.shared.generated.resources.automix_bars_value
 import com.metrolist.shared.generated.resources.automix_bpm_pending
 import com.metrolist.shared.generated.resources.automix_bpm_value
 import com.metrolist.shared.generated.resources.automix_bpm_with_raw
@@ -94,6 +106,7 @@ import com.metrolist.shared.generated.resources.automix_label_release
 import com.metrolist.shared.generated.resources.automix_label_reveal_lead
 import com.metrolist.shared.generated.resources.automix_label_selected_style
 import com.metrolist.shared.generated.resources.automix_label_stretch_rate
+import com.metrolist.shared.generated.resources.automix_label_transition_length
 import com.metrolist.shared.generated.resources.automix_label_vocal_handoff_bar
 import com.metrolist.shared.generated.resources.automix_label_vocal_rise
 import com.metrolist.shared.generated.resources.automix_label_yes
@@ -132,6 +145,7 @@ import com.metrolist.shared.generated.resources.automix_reason_awaiting
 import com.metrolist.shared.generated.resources.automix_reason_close_loop
 import com.metrolist.shared.generated.resources.automix_reason_close_melodic
 import com.metrolist.shared.generated.resources.automix_reason_club_bass
+import com.metrolist.shared.generated.resources.automix_reason_energetic_rewind
 import com.metrolist.shared.generated.resources.automix_reason_falling_downlifter
 import com.metrolist.shared.generated.resources.automix_reason_filter_sweep
 import com.metrolist.shared.generated.resources.automix_reason_long_harmonic
@@ -139,6 +153,7 @@ import com.metrolist.shared.generated.resources.automix_reason_low_conf_fade
 import com.metrolist.shared.generated.resources.automix_reason_low_rhythm_wash
 import com.metrolist.shared.generated.resources.automix_reason_manual
 import com.metrolist.shared.generated.resources.automix_reason_matched
+import com.metrolist.shared.generated.resources.automix_reason_moderate_roll
 import com.metrolist.shared.generated.resources.automix_reason_phrase
 import com.metrolist.shared.generated.resources.automix_reason_rising_drop
 import com.metrolist.shared.generated.resources.automix_reason_rising_roll
@@ -146,6 +161,7 @@ import com.metrolist.shared.generated.resources.automix_reason_short_backspin
 import com.metrolist.shared.generated.resources.automix_reason_short_beat_drop
 import com.metrolist.shared.generated.resources.automix_reason_short_dub_throw
 import com.metrolist.shared.generated.resources.automix_reason_short_energy_drop
+import com.metrolist.shared.generated.resources.automix_reason_smooth_natural
 import com.metrolist.shared.generated.resources.automix_reason_soft_doppler
 import com.metrolist.shared.generated.resources.automix_reason_vocal_overlap
 import com.metrolist.shared.generated.resources.automix_reason_wide_backspin
@@ -383,6 +399,16 @@ fun AutomixAnalysisSheetContent(
             MetricRow(
                 stringResource(Res.string.automix_label_selected_style),
                 "${modeLabel(report.mode)} · ${selectionReasonLabel(report.selectionReason)}",
+            )
+            val lengthText =
+                if (report.requestedBars <= AutomixEngine.AUTO_TRANSITION_BARS) {
+                    "${stringResource(Res.string.automix_bars_auto_value, report.transitionBars, report.transitionBeats)} · ${barsSelectionReasonLabel(report.barsSelectionReason)}"
+                } else {
+                    stringResource(Res.string.automix_bars_value, report.transitionBars, report.transitionBeats)
+                }
+            MetricRow(
+                stringResource(Res.string.automix_label_transition_length),
+                lengthText,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
             TrackTempoRow(
@@ -737,7 +763,26 @@ private fun selectionReasonLabel(reason: String): String =
         "close_tempo_loop" -> stringResource(Res.string.automix_reason_close_loop)
         "close_melodic_glide" -> stringResource(Res.string.automix_reason_close_melodic)
         "rising_energy_drop" -> stringResource(Res.string.automix_reason_rising_drop)
+        "moderate_build_roll" -> stringResource(Res.string.automix_reason_moderate_roll)
+        "energetic_rewind_wash" -> stringResource(Res.string.automix_reason_energetic_rewind)
+        "smooth_natural_fade" -> stringResource(Res.string.automix_reason_smooth_natural)
         "moderate_tempo_phrase" -> stringResource(Res.string.automix_reason_phrase)
+        "awaiting_analysis" -> stringResource(Res.string.automix_reason_awaiting)
+        else -> stringResource(Res.string.automix_reason_manual)
+    }
+
+@Composable
+private fun barsSelectionReasonLabel(reason: String): String =
+    when (reason) {
+        "auto_bars_short_cut" -> stringResource(Res.string.automix_bars_reason_short_cut)
+        "auto_bars_build" -> stringResource(Res.string.automix_bars_reason_build)
+        "auto_bars_vocal" -> stringResource(Res.string.automix_bars_reason_vocal)
+        "auto_bars_phrase" -> stringResource(Res.string.automix_bars_reason_phrase)
+        "auto_bars_wash" -> stringResource(Res.string.automix_bars_reason_wash)
+        "auto_bars_groove" -> stringResource(Res.string.automix_bars_reason_groove)
+        "auto_bars_club" -> stringResource(Res.string.automix_bars_reason_club)
+        "auto_bars_extended" -> stringResource(Res.string.automix_bars_reason_extended)
+        "auto_bars_track_cap" -> stringResource(Res.string.automix_bars_reason_track_cap)
         "awaiting_analysis" -> stringResource(Res.string.automix_reason_awaiting)
         else -> stringResource(Res.string.automix_reason_manual)
     }

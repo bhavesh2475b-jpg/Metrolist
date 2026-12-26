@@ -1190,10 +1190,15 @@ class ExoPlaybackPlayer(
                     snapshotFlow {
                         (Settings.shared.crossfadeEnabled || Settings.shared.automixEnabled) to
                             if (Settings.shared.automixEnabled) {
-                                (Settings.shared.automixTransitionBars * 2.5f).coerceIn(
-                                    2f,
-                                    AutomixEngine.MAX_TRANSITION_DURATION_SECONDS.toFloat(),
-                                )
+                                val bars = Settings.shared.automixTransitionBars
+                                if (bars <= AutomixEngine.AUTO_TRANSITION_BARS) {
+                                    64f
+                                } else {
+                                    (bars * 2.5f).coerceIn(
+                                        2f,
+                                        AutomixEngine.MAX_TRANSITION_DURATION_SECONDS.toFloat(),
+                                    )
+                                }
                             } else {
                                 Settings.shared.crossfadeDuration
                             }

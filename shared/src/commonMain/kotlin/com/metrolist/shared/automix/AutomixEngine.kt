@@ -31,10 +31,12 @@ object AutomixEngine {
     const val ANALYSIS_SAMPLE_RATE = 22_050
     const val ONSET_HOP_LENGTH = 512
     const val PULSES_PER_BAR = 4
+    const val AUTO_TRANSITION_BARS = 0
     const val DEFAULT_TRANSITION_BARS = 8
     const val MIN_TRANSITION_BARS = 1
     const val MAX_TRANSITION_BARS = 64
     val TRANSITION_BAR_OPTIONS = listOf(1, 2, 3, 4, 6, 8, 10, 12, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64)
+    val TRANSITION_BAR_SETTING_OPTIONS = listOf(AUTO_TRANSITION_BARS) + TRANSITION_BAR_OPTIONS
     const val MAX_TRANSITION_DURATION_SECONDS = 180.0
     const val MAX_TRANSITION_DURATION_MS = 180_000L
     const val TRANSITION_PULSES = DEFAULT_TRANSITION_BARS * PULSES_PER_BAR
@@ -277,34 +279,59 @@ object AutomixEngine {
     private data class TrackAcousticSummary(
         val meanFullDb: Double,
         val bassRatioDb: Double,
+        val highRatioDb: Double,
         val vocalActiveFraction: Double,
+        val dynamicRangeDb: Double,
+        val tailDropDb: Double,
     )
 
     private fun summarizeTrack(profile: AutomixTrackProfile?): TrackAcousticSummary? {
         if (profile == null || profile.capturedFrames < 40) return null
-        val n = min(profile.fullRmsDb.size, min(profile.lowBandDb.size, profile.vocalBandDb.size))
+        val n =
+            min(
+                min(profile.fullRmsDb.size, profile.lowBandDb.size),
+                min(profile.vocalBandDb.size, profile.highBandDb.size),
+            )
         if (n < 40) return null
         var sumFull = 0.0
         var sumBassDelta = 0.0
+        var sumHighDelta = 0.0
         var vocalActive = 0
         for (i in 0 until n) {
             val full = profile.fullRmsDb[i]
             sumFull += full
             sumBassDelta += (profile.lowBandDb[i] - full)
+            sumHighDelta += (profile.highBandDb[i] - full)
             if (profile.vocalBandDb[i] >= full - 8f && full > -42f) {
                 vocalActive++
             }
         }
+        val meanFull = sumFull / n
+        var varianceSum = 0.0
+        for (i in 0 until n) {
+            val d = profile.fullRmsDb[i] - meanFull
+            varianceSum += d * d
+        }
+        val tailLen = max(10, n / 5)
+        var tailSum = 0.0
+        for (i in (n - tailLen) until n) {
+            tailSum += profile.fullRmsDb[i]
+        }
+        val tailMean = tailSum / tailLen
         return TrackAcousticSummary(
-            meanFullDb = sumFull / n,
+            meanFullDb = meanFull,
             bassRatioDb = sumBassDelta / n,
+            highRatioDb = sumHighDelta / n,
             vocalActiveFraction = vocalActive.toDouble() / n,
+            dynamicRangeDb = sqrt(varianceSum / n),
+            tailDropDb = (meanFull - tailMean).coerceIn(-6.0, 24.0),
         )
     }
 
     /**
-     * Pick the best-fitting transition style using tempo spread, tempo direction,
-     * rhythmic confidence, bass weight, vocal overlap, energy delta, and bar length.
+     * Score all 20 concrete transition styles using tempo spread, tempo direction,
+     * rhythmic confidence, bass weight, percussion/high brightness, vocal overlap,
+     * dynamic range, ending energy drop, energy delta, and requested bar length.
      */
     fun selectBestTransitionMode(
         requestedMode: AutomixTransitionMode,
@@ -325,81 +352,353 @@ object AutomixEngine {
         }
         val spread = abs(ln(outgoingBpm / incomingBpm))
         val tempoDelta = incomingBpm - outgoingBpm
-        val minConfidence = min(outgoingConfidence, incomingConfidence)
+        val minConf = min(outgoingConfidence, incomingConfidence)
+        val avgConf = 0.5 * (outgoingConfidence + incomingConfidence)
         val outSummary = summarizeTrack(outgoingProfile)
         val inSummary = summarizeTrack(incomingProfile)
         val energyDeltaDb =
             if (outSummary != null && inSummary != null) inSummary.meanFullDb - outSummary.meanFullDb else 0.0
         val minBassRatioDb =
             if (outSummary != null && inSummary != null) min(outSummary.bassRatioDb, inSummary.bassRatioDb) else -9.0
+        val avgHighRatioDb =
+            if (outSummary != null && inSummary != null) 0.5 * (outSummary.highRatioDb + inSummary.highRatioDb) else -10.0
+        val avgDynamicDb =
+            if (outSummary != null && inSummary != null) 0.5 * (outSummary.dynamicRangeDb + inSummary.dynamicRangeDb) else 6.0
+        val outTailDropDb = outSummary?.tailDropDb ?: 0.0
         val outVocalActive = outSummary?.vocalActiveFraction ?: 0.0
         val inVocalActive = inSummary?.vocalActiveFraction ?: 0.0
+        val hasFixedBars = transitionBars > AUTO_TRANSITION_BARS
+        val shortBars = hasFixedBars && transitionBars <= 3
+        val mediumBars = hasFixedBars && transitionBars in 4..10
+        val longBars = hasFixedBars && transitionBars >= 12
+        val clubReady = minBassRatioDb >= -6.0 && minConf >= 0.36
+        val beatSafe = spread <= 0.14 && minConf >= 0.28
+        val brightPercussive = avgHighRatioDb >= -9.5
 
-        return when {
-            // Short transitions (1-3 bars) favor tight cuts, throws, drops, and backspins.
-            transitionBars <= 3 && spread <= 0.08 && minConfidence >= 0.35 && energyDeltaDb >= 1.5 ->
-                AutomixTransitionMode.THUNDER_DROP to "short_energy_drop"
-            transitionBars <= 3 && spread <= 0.08 && minConfidence >= 0.35 ->
-                AutomixTransitionMode.DROP_CUT to "short_beat_drop"
-            transitionBars <= 3 && spread <= 0.16 && minConfidence >= 0.25 ->
-                AutomixTransitionMode.DUB_THROW to "short_dub_throw"
-            transitionBars <= 3 ->
-                AutomixTransitionMode.VINYL_BACKSPIN to "short_tempo_backspin"
-
-            // Wide tempo spread (>22%): free-tempo energy-aware release or spin.
-            spread > 0.22 && (tempoDelta < -12.0 || energyDeltaDb <= -2.5) ->
-                AutomixTransitionMode.DOWNLIFTER to "falling_energy_downlifter"
-            spread > 0.22 && energyDeltaDb >= 2.0 ->
-                AutomixTransitionMode.VINYL_BACKSPIN to "wide_tempo_backspin"
-            spread > 0.22 ->
-                AutomixTransitionMode.REVERB_WASH to "wide_tempo_wash"
-
-            // Moderate-wide tempo spread (14-22%).
-            spread > 0.14 && minConfidence < 0.25 ->
-                AutomixTransitionMode.DOPPLER_PASS to "soft_rhythm_doppler"
-            spread > 0.14 && tempoDelta < -6.0 && energyDeltaDb <= -1.0 ->
-                AutomixTransitionMode.DOWNLIFTER to "falling_energy_downlifter"
-            spread > 0.14 && outVocalActive >= 0.38 ->
-                AutomixTransitionMode.DUB_THROW to "wide_vocal_dub_throw"
-            spread > 0.14 ->
-                AutomixTransitionMode.ECHO_OUT to "wide_tempo_echo"
-
-            // Soft / ambient / low-rhythm tracks.
-            minConfidence < 0.28 && energyDeltaDb <= -1.5 ->
-                AutomixTransitionMode.FADE_TO_FAR to "low_rhythm_fade_far"
-            minConfidence < 0.28 ->
-                AutomixTransitionMode.REVERB_WASH to "low_rhythm_wash"
-
-            // Protect vocal-forward pairs from lyric clash.
-            outVocalActive >= 0.48 && inVocalActive >= 0.48 ->
-                AutomixTransitionMode.VOCAL_HANDOFF to "vocal_overlap_handoff"
-
-            // Bass-heavy club pairs with locked tempo.
-            minBassRatioDb >= -5.5 && spread <= 0.07 && energyDeltaDb >= 2.5 && minConfidence >= 0.40 ->
-                AutomixTransitionMode.HYPE_LOOP_ROLL to "rising_drop_roll"
-            minBassRatioDb >= -5.5 && spread <= 0.07 && transitionBars >= 6 && minConfidence >= 0.40 ->
-                AutomixTransitionMode.CLUB_BASS_SWAP to "club_bass_matched"
-
-            // Tight harmonic / melodic pairs.
-            spread <= 0.045 && minConfidence >= 0.32 && transitionBars >= 16 ->
-                AutomixTransitionMode.HARMONIC_GLIDE to "long_harmonic_glide"
-            spread <= 0.045 && minConfidence >= 0.42 ->
-                AutomixTransitionMode.STEM_AWARE to "matched_tempo_beat"
-
-            // Close tempo blends (4.5-9%).
-            spread <= 0.09 && transitionBars >= 12 ->
-                AutomixTransitionMode.FILTER_SWEEP to "smooth_filter_sweep"
-            spread <= 0.09 && minConfidence >= 0.35 ->
-                AutomixTransitionMode.LOOP_MIX to "close_tempo_loop"
-            spread <= 0.09 ->
-                AutomixTransitionMode.HARMONIC_GLIDE to "close_melodic_glide"
-
-            // Moderate tempo blends (9-14%).
-            energyDeltaDb >= 1.5 ->
-                AutomixTransitionMode.THUNDER_DROP to "rising_energy_drop"
-            else ->
-                AutomixTransitionMode.PHRASE_CUT to "moderate_tempo_phrase"
+        // Helper for scoring candidates cleanly (higher = better acoustic fit).
+        val scored = ArrayList<Triple<AutomixTransitionMode, Double, String>>(20)
+        fun candidate(
+            mode: AutomixTransitionMode,
+            score: Double,
+            reason: String,
+        ) {
+            scored += Triple(mode, score, reason)
         }
+
+        // 1. Beat-locked precision blends
+        candidate(
+            AutomixTransitionMode.STEM_AWARE,
+            score =
+                6.2 +
+                    (if (spread <= 0.05) 3.0 else if (spread <= 0.08) 1.0 else -6.0) +
+                    minConf * 3.0 +
+                    (if (outVocalActive in 0.25..0.55 || inVocalActive in 0.25..0.55) 1.0 else 0.0) +
+                    (if (shortBars) -4.0 else 0.0),
+            reason = "matched_tempo_beat",
+        )
+        candidate(
+            AutomixTransitionMode.CLUB_BASS_SWAP,
+            score =
+                5.4 +
+                    (if (spread <= 0.07) 3.2 else -7.0) +
+                    (if (clubReady) 3.4 else -3.5) +
+                    (if (avgDynamicDb <= 7.0) 0.9 else -0.5) +
+                    (if (shortBars) -4.5 else if (longBars) 1.0 else 0.0),
+            reason = "club_bass_matched",
+        )
+        candidate(
+            AutomixTransitionMode.HARMONIC_GLIDE,
+            score =
+                5.0 +
+                    (if (spread <= 0.045) 3.5 else if (spread <= 0.08) 1.4 else -6.5) +
+                    (if (avgDynamicDb >= 6.5) 1.5 else 0.0) +
+                    (if (minBassRatioDb < -5.5) 1.2 else -0.4) +
+                    (if (longBars) 2.2 else if (shortBars) -5.0 else 0.0),
+            reason = if (longBars || !hasFixedBars) "long_harmonic_glide" else "close_melodic_glide",
+        )
+        candidate(
+            AutomixTransitionMode.FILTER_SWEEP,
+            score =
+                5.1 +
+                    (if (spread <= 0.09) 2.6 else -5.5) +
+                    minConf * 1.8 +
+                    (if (brightPercussive) 1.5 else 0.0) +
+                    (if (energyDeltaDb in -1.5..2.0) 1.0 else 0.0) +
+                    (if (longBars) 2.0 else if (shortBars) -4.0 else 0.0),
+            reason = "smooth_filter_sweep",
+        )
+        candidate(
+            AutomixTransitionMode.VOCAL_HANDOFF,
+            score =
+                4.8 +
+                    (if (beatSafe) 2.4 else -5.0) +
+                    (if (outVocalActive >= 0.45 && inVocalActive >= 0.45) 4.6 else if (outVocalActive >= 0.42) 1.5 else -3.0) +
+                    (if (shortBars) -3.5 else 0.0),
+            reason = "vocal_overlap_handoff",
+        )
+        candidate(
+            AutomixTransitionMode.LOOP_MIX,
+            score =
+                5.0 +
+                    (if (spread in 0.045..0.09) 3.1 else if (spread <= 0.09) 1.8 else -6.0) +
+                    minConf * 2.2 +
+                    (if (brightPercussive) 1.0 else 0.0) +
+                    (if (outTailDropDb >= 3.5) 0.9 else 0.0) +
+                    (if (shortBars) -4.0 else 0.0),
+            reason = "close_tempo_loop",
+        )
+        candidate(
+            AutomixTransitionMode.LOOP_ROLL,
+            score =
+                4.4 +
+                    (if (spread <= 0.09) 2.5 else -6.0) +
+                    minConf * 2.2 +
+                    (if (energyDeltaDb in 0.8..2.6 && brightPercussive) 3.0 else -1.0) +
+                    (if (shortBars) -2.5 else if (mediumBars) 1.0 else 0.0),
+            reason = "moderate_build_roll",
+        )
+        candidate(
+            AutomixTransitionMode.HYPE_LOOP_ROLL,
+            score =
+                4.2 +
+                    (if (spread <= 0.075) 2.8 else -7.0) +
+                    (if (clubReady && energyDeltaDb >= 2.2) 4.2 else -2.5) +
+                    (if (tempoDelta >= 2.0) 1.2 else 0.0) +
+                    (if (shortBars) -2.0 else if (longBars) -1.5 else 0.5),
+            reason = "rising_drop_roll",
+        )
+        candidate(
+            AutomixTransitionMode.PHRASE_CUT,
+            score =
+                4.9 +
+                    (if (spread in 0.08..0.14 && minConf >= 0.30) 3.4 else -2.0) +
+                    (if (outTailDropDb in 1.5..4.5) 0.8 else 0.0) +
+                    (if (beatSafe) 1.5 else -5.5),
+            reason = "moderate_tempo_phrase",
+        )
+        candidate(
+            AutomixTransitionMode.DROP_CUT,
+            score =
+                4.2 +
+                    (if (shortBars) 5.0 else -1.5) +
+                    (if (spread <= 0.09 && minConf >= 0.35) 2.8 else -5.0) +
+                    (if (energyDeltaDb in -1.0..1.5) 1.2 else 0.0),
+            reason = "short_beat_drop",
+        )
+        candidate(
+            AutomixTransitionMode.THUNDER_DROP,
+            score =
+                4.3 +
+                    (if (spread <= 0.14 && minConf >= 0.32) 2.5 else -5.5) +
+                    (if (energyDeltaDb >= 1.8) 3.4 else -1.5) +
+                    (if (shortBars) 2.8 else if (mediumBars) 0.8 else -1.5),
+            reason = if (shortBars) "short_energy_drop" else "rising_energy_drop",
+        )
+
+        // 2. Free-tempo expressive / wide-spread / ambient styles
+        candidate(
+            AutomixTransitionMode.ECHO_OUT,
+            score =
+                4.8 +
+                    (if (spread in 0.14..0.22) 3.4 else if (spread > 0.22) 1.0 else -1.2) +
+                    (if (outVocalActive >= 0.30 && outVocalActive < 0.48) 1.2 else 0.0) +
+                    (if (shortBars) -1.5 else 0.0),
+            reason = "wide_tempo_echo",
+        )
+        candidate(
+            AutomixTransitionMode.DUB_THROW,
+            score =
+                4.6 +
+                    (if (shortBars && spread <= 0.18) 4.2 else 0.0) +
+                    (if (spread in 0.12..0.22 && outVocalActive >= 0.38) 3.6 else -1.0) +
+                    (if (minBassRatioDb >= -7.0 && brightPercussive) 0.8 else 0.0),
+            reason = if (shortBars) "short_dub_throw" else "wide_vocal_dub_throw",
+        )
+        candidate(
+            AutomixTransitionMode.REVERB_WASH,
+            score =
+                4.9 +
+                    (if (spread > 0.22 && energyDeltaDb > -2.5 && energyDeltaDb < 2.2) 3.8 else 0.0) +
+                    (if (minConf < 0.28 && energyDeltaDb > -1.5) 3.6 else 0.0) +
+                    (if (outTailDropDb >= 4.0) 1.2 else 0.0) +
+                    (if (shortBars) -3.5 else 0.0),
+            reason = if (spread > 0.22) "wide_tempo_wash" else "low_rhythm_wash",
+        )
+        candidate(
+            AutomixTransitionMode.REWIND_WASH,
+            score =
+                4.2 +
+                    (if (spread > 0.18 && outTailDropDb < 2.5 && energyDeltaDb in 0.5..2.2) 4.0 else -1.5) +
+                    (if (avgConf >= 0.25 && minConf < 0.38) 1.0 else 0.0) +
+                    (if (shortBars) 1.5 else if (longBars) -2.5 else 0.0),
+            reason = "energetic_rewind_wash",
+        )
+        candidate(
+            AutomixTransitionMode.VINYL_BACKSPIN,
+            score =
+                4.1 +
+                    (if (shortBars && !beatSafe) 4.8 else 0.0) +
+                    (if (spread > 0.20 && energyDeltaDb >= 2.0) 4.4 else -1.5) +
+                    (if (longBars) -3.0 else 0.0),
+            reason = if (shortBars) "short_tempo_backspin" else "wide_tempo_backspin",
+        )
+        candidate(
+            AutomixTransitionMode.DOPPLER_PASS,
+            score =
+                4.4 +
+                    (if (spread in 0.14..0.24 && minConf < 0.28) 4.2 else -1.0) +
+                    (if (avgDynamicDb >= 7.5 && spread > 0.12) 1.4 else 0.0) +
+                    (if (shortBars) -2.5 else 0.0),
+            reason = "soft_rhythm_doppler",
+        )
+        candidate(
+            AutomixTransitionMode.DOWNLIFTER,
+            score =
+                4.6 +
+                    (if (spread > 0.14 && (tempoDelta <= -8.0 || energyDeltaDb <= -2.0)) 4.4 else -1.5) +
+                    (if (outTailDropDb >= 3.0 && energyDeltaDb <= -1.0) 1.4 else 0.0) +
+                    (if (shortBars) -2.5 else 0.0),
+            reason = "falling_energy_downlifter",
+        )
+        candidate(
+            AutomixTransitionMode.FADE_TO_FAR,
+            score =
+                4.7 +
+                    (if (minConf < 0.28 && energyDeltaDb <= -1.5) 4.2 else -0.8) +
+                    (if (outTailDropDb >= 5.0 && tempoDelta <= 0.0) 2.2 else 0.0) +
+                    (if (shortBars) -3.0 else 0.0),
+            reason = "low_rhythm_fade_far",
+        )
+        candidate(
+            AutomixTransitionMode.SMOOTH_BLEND,
+            score =
+                5.0 +
+                    (if (minConf < 0.30 && spread <= 0.14 && outTailDropDb >= 3.0) 2.8 else 0.0) +
+                    (if (outTailDropDb >= 6.0 && abs(energyDeltaDb) <= 1.2) 1.6 else 0.0) +
+                    (if (spread > 0.20) -1.0 else 0.0),
+            reason = "smooth_natural_fade",
+        )
+
+        val winner = scored.maxByOrNull { it.second } ?: return AutomixTransitionMode.SMOOTH_BLEND to "smooth_natural_fade"
+        return winner.first to winner.third
+    }
+
+    /**
+     * Pick the best musical bar length from [TRANSITION_BAR_OPTIONS] for the selected
+     * transition style, BPM, track durations, and acoustic profile.
+     */
+    fun selectBestTransitionBars(
+        requestedBars: Int,
+        selectedMode: AutomixTransitionMode,
+        outgoingBpm: Double,
+        outgoingDurationSeconds: Double,
+        incomingDurationSeconds: Double,
+        bothAnalyzed: Boolean,
+        outgoingProfile: AutomixTrackProfile? = null,
+        incomingProfile: AutomixTrackProfile? = null,
+    ): Pair<Int, String> {
+        if (requestedBars > AUTO_TRANSITION_BARS) {
+            return requestedBars.coerceIn(MIN_TRANSITION_BARS, MAX_TRANSITION_BARS) to "manual"
+        }
+        if (!bothAnalyzed || outgoingBpm <= 0.0) {
+            return DEFAULT_TRANSITION_BARS to "awaiting_analysis"
+        }
+        val minDuration = min(outgoingDurationSeconds, incomingDurationSeconds).coerceAtLeast(30.0)
+        val secondsPerBar = (PULSES_PER_BAR * 60.0) / outgoingBpm.coerceIn(60.0, 180.0)
+        // Keep Auto transitions at most 35% of the shorter track so short songs aren't overwhelmed.
+        val maxFitBars = max(MIN_TRANSITION_BARS, floor((minDuration * 0.35) / secondsPerBar).toInt())
+        val outSummary = summarizeTrack(outgoingProfile)
+        val inSummary = summarizeTrack(incomingProfile)
+        val avgVocal =
+            if (outSummary != null && inSummary != null) {
+                0.5 * (outSummary.vocalActiveFraction + inSummary.vocalActiveFraction)
+            } else {
+                0.0
+            }
+        val tailDrop = outSummary?.tailDropDb ?: 0.0
+
+        val (idealBars, reason) =
+            when (selectedMode) {
+                AutomixTransitionMode.DROP_CUT,
+                AutomixTransitionMode.VINYL_BACKSPIN,
+                AutomixTransitionMode.DUB_THROW,
+                -> (if (minDuration < 110.0) 2 else 3) to "auto_bars_short_cut"
+
+                AutomixTransitionMode.THUNDER_DROP,
+                AutomixTransitionMode.REWIND_WASH,
+                -> (if (minDuration >= 220.0) 6 else 4) to "auto_bars_build"
+
+                AutomixTransitionMode.LOOP_ROLL,
+                AutomixTransitionMode.HYPE_LOOP_ROLL,
+                -> (if (minDuration >= 210.0) 6 else 4) to "auto_bars_build"
+
+                AutomixTransitionMode.VOCAL_HANDOFF ->
+                    (
+                        when {
+                            avgVocal >= 0.65 && minDuration >= 200.0 -> 12
+                            avgVocal >= 0.45 -> 8
+                            else -> 6
+                        }
+                    ) to "auto_bars_vocal"
+
+                AutomixTransitionMode.ECHO_OUT,
+                AutomixTransitionMode.PHRASE_CUT,
+                -> (if (minDuration >= 220.0) 8 else if (minDuration >= 130.0) 6 else 4) to "auto_bars_phrase"
+
+                AutomixTransitionMode.DOPPLER_PASS,
+                AutomixTransitionMode.DOWNLIFTER,
+                AutomixTransitionMode.REVERB_WASH,
+                AutomixTransitionMode.FADE_TO_FAR,
+                AutomixTransitionMode.SMOOTH_BLEND,
+                -> (
+                    when {
+                        minDuration >= 260.0 && tailDrop >= 3.0 -> 12
+                        minDuration >= 170.0 -> 8
+                        else -> 6
+                    }
+                ) to "auto_bars_wash"
+
+                AutomixTransitionMode.AUTO,
+                AutomixTransitionMode.STEM_AWARE,
+                AutomixTransitionMode.LOOP_MIX,
+                -> (
+                    when {
+                        minDuration >= 300.0 -> 16
+                        minDuration >= 200.0 -> 12
+                        else -> 8
+                    }
+                ) to "auto_bars_groove"
+
+                AutomixTransitionMode.CLUB_BASS_SWAP ->
+                    (
+                        when {
+                            minDuration >= 360.0 -> 32
+                            minDuration >= 260.0 -> 24
+                            minDuration >= 190.0 -> 16
+                            else -> 12
+                        }
+                    ) to "auto_bars_club"
+
+                AutomixTransitionMode.FILTER_SWEEP,
+                AutomixTransitionMode.HARMONIC_GLIDE,
+                -> (
+                    when {
+                        minDuration >= 360.0 -> 32
+                        minDuration >= 250.0 -> 24
+                        minDuration >= 180.0 -> 16
+                        else -> 10
+                    }
+                ) to "auto_bars_extended"
+            }
+
+        val cappedIdeal = min(idealBars, maxFitBars)
+        val snapped =
+            TRANSITION_BAR_OPTIONS
+                .filter { it <= maxFitBars }
+                .minByOrNull { abs(it - cappedIdeal) }
+                ?: MIN_TRANSITION_BARS
+        val finalReason = if (cappedIdeal < idealBars) "auto_bars_track_cap" else reason
+        return snapped to finalReason
     }
 
     /** Normalized autocorrelation peaks in [MIN_TEMPO_BPM, MAX_TEMPO_BPM]. */
@@ -1684,8 +1983,12 @@ object AutomixEngine {
         qualityGateEnabled: Boolean = true,
         analyzedAtEpochMs: Long = 0L,
     ): AutomixAnalysisReport {
-        val bars = transitionBars.coerceIn(MIN_TRANSITION_BARS, MAX_TRANSITION_BARS)
-        val transitionBeats = bars * PULSES_PER_BAR
+        val requestedBars =
+            if (transitionBars <= AUTO_TRANSITION_BARS) {
+                AUTO_TRANSITION_BARS
+            } else {
+                transitionBars.coerceIn(MIN_TRANSITION_BARS, MAX_TRANSITION_BARS)
+            }
         val outDuration = (outgoingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: outgoingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
         val inDuration = (incomingProfile?.durationSeconds?.takeIf { it > 1.0 } ?: incomingSong.duration?.takeIf { it > 0L }?.toDouble() ?: 180.0)
 
@@ -1762,10 +2065,24 @@ object AutomixEngine {
                 outgoingConfidence = outConfidence,
                 incomingConfidence = inConfidence,
                 bothAnalyzed = bothAnalyzed,
-                transitionBars = bars,
+                transitionBars = requestedBars,
                 outgoingProfile = outgoingProfile,
                 incomingProfile = incomingProfile,
             )
+
+        // Step 4: Select the best-fitting transition length when AUTO bars are active.
+        val (bars, barsSelectionReason) =
+            selectBestTransitionBars(
+                requestedBars = requestedBars,
+                selectedMode = selectedMode,
+                outgoingBpm = planOutBpm,
+                outgoingDurationSeconds = outDuration,
+                incomingDurationSeconds = inDuration,
+                bothAnalyzed = bothAnalyzed,
+                outgoingProfile = outgoingProfile,
+                incomingProfile = incomingProfile,
+            )
+        val transitionBeats = bars * PULSES_PER_BAR
 
         val outFlux = if (outgoingProfile != null) computeMultiBandFluxOnset(outgoingProfile) else FloatArray(0)
         val inFlux = if (incomingProfile != null) computeMultiBandFluxOnset(incomingProfile) else FloatArray(0)
@@ -1913,6 +2230,8 @@ object AutomixEngine {
             usedCapturedAudio = usedCaptured,
             transitionBeats = transitionBeats,
             transitionBars = bars,
+            requestedBars = requestedBars,
+            barsSelectionReason = barsSelectionReason,
             transitionDurationSeconds = transitionDuration,
             outgoingEstimatedBpm = reportedOutBpm,
             incomingEstimatedBpm = reportedInBpm,

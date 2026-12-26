@@ -410,7 +410,7 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                         settings.automixTransitionMode = AutomixTransitionMode.valueOf(it)
                         host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
                     }
-                    val barOptions = AutomixEngine.TRANSITION_BAR_OPTIONS
+                    val barOptions = AutomixEngine.TRANSITION_BAR_SETTING_OPTIONS
                     val currentBarIndex =
                         barOptions.indices.minByOrNull { idx ->
                             val diff = barOptions[idx] - settings.automixTransitionBars
@@ -422,15 +422,20 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                             val diff = barOptions[idx] - defaultBars
                             if (diff < 0) -diff else diff
                         } ?: 0
-                    inlineSlider(
-                        id = "automixTransitionBars",
-                        title = stringResource(Res.string.automix_bars),
-                        valueLabel =
+                    val barValueLabel =
+                        if (settings.automixTransitionBars <= AutomixEngine.AUTO_TRANSITION_BARS) {
+                            stringResource(Res.string.automix_bars_auto)
+                        } else {
                             stringResource(
                                 Res.string.automix_bars_value,
                                 settings.automixTransitionBars,
                                 settings.automixTransitionBars * AutomixEngine.PULSES_PER_BAR,
-                            ),
+                            )
+                        }
+                    inlineSlider(
+                        id = "automixTransitionBars",
+                        title = stringResource(Res.string.automix_bars),
+                        valueLabel = barValueLabel,
                         value = currentBarIndex.toFloat(),
                         defaultValue = defaultBarIndex.toFloat(),
                         range = 0f..barOptions.lastIndex.toFloat(),

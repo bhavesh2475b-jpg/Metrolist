@@ -6251,4 +6251,19 @@
     <string name="automix_reason_filter_sweep">Smooth long filter sweep</string>
     <string name="automix_reason_close_melodic">Close melodic blend</string>
     <string name="automix_reason_rising_drop">Rising energy drop</string>
+    <string name="automix_bars_auto">Auto (best fit)</string>
+    <string name="automix_bars_auto_value">Auto · %1$d bars (%2$d beats)</string>
+    <string name="automix_label_transition_length">Transition length</string>
+    <string name="automix_reason_moderate_roll">Percussive rising build roll</string>
+    <string name="automix_reason_energetic_rewind">Energetic wide-tempo rewind</string>
+    <string name="automix_reason_smooth_natural">Natural ending smooth blend</string>
+    <string name="automix_bars_reason_short_cut">Short punchy transition</string>
+    <string name="automix_bars_reason_build">Tension build phrase</string>
+    <string name="automix_bars_reason_vocal">Vocal clearance window</string>
+    <string name="automix_bars_reason_phrase">Clean phrase transition</string>
+    <string name="automix_bars_reason_wash">Ambient wash decay</string>
+    <string name="automix_bars_reason_groove">Matched groove blend</string>
+    <string name="automix_bars_reason_club">Extended club phrase mix</string>
+    <string name="automix_bars_reason_extended">Extended melodic blend</string>
+    <string name="automix_bars_reason_track_cap">Capped to track duration</string>
 </resources>

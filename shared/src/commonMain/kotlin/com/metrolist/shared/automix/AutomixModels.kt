@@ -207,6 +207,8 @@ data class AutomixAnalysisReport(
     val usedCapturedAudio: Boolean,
     val transitionBeats: Int,
     val transitionBars: Int,
+    val requestedBars: Int = transitionBars,
+    val barsSelectionReason: String = "manual",
     val transitionDurationSeconds: Double,
     val outgoingEstimatedBpm: Double,
     val incomingEstimatedBpm: Double,

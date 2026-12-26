@@ -197,9 +197,15 @@ internal class AndroidQueueTransitions(
                                 ?.transitionDurationSeconds
                                 ?.times(1_000.0)
                                 ?.toLong()
-                        plannedMs ?: (Settings.shared.automixTransitionBars * 2_000L).coerceIn(
-                            1_000L,
-                            AutomixEngine.MAX_TRANSITION_DURATION_MS,
+                        plannedMs ?: (
+                            if (Settings.shared.automixTransitionBars <= AutomixEngine.AUTO_TRANSITION_BARS) {
+                                AutomixEngine.DEFAULT_TRANSITION_BARS * 2_000L
+                            } else {
+                                (Settings.shared.automixTransitionBars * 2_000L).coerceIn(
+                                    1_000L,
+                                    AutomixEngine.MAX_TRANSITION_DURATION_MS,
+                                )
+                            }
                         )
                     } else {
                         (Settings.shared.crossfadeDuration * 1_000f).toLong().coerceAtLeast(1_000L)

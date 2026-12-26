@@ -581,7 +581,7 @@ class Settings(
     var crossfadeGapless by preference(true)
     var automixEnabled by preference(AutomixEnabledKey, false)
     var automixTransitionMode by preference(AutomixTransitionModeKey, AutomixTransitionMode.AUTO)
-    var automixTransitionBars by preference(AutomixTransitionBarsKey, AutomixEngine.DEFAULT_TRANSITION_BARS)
+    var automixTransitionBars by preference(AutomixTransitionBarsKey, AutomixEngine.AUTO_TRANSITION_BARS)
     var automixTempoMatching by preference(AutomixTempoMatchingKey, true)
     var automixVocalAware by preference(AutomixVocalAwareKey, true)
     var automixCueSensitivity by preference(AutomixCueSensitivityKey, AutomixEngine.DEFAULT_CUE_SENSITIVITY.toFloat())
