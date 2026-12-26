@@ -72,6 +72,7 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
 import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassPress
 import com.metrolist.shared.ui.theme.liquidGlassRim
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -82,10 +83,10 @@ import org.jetbrains.compose.resources.stringResource
  * - Full-pill 64.dp capsule floating above the tab bar with live backdrop refraction & specular rim
  * - Compact 44.dp rounded-square cover artwork
  * - Crisp title/artist with marquee & slim inner bottom progress bar
- * - Clean Play/Pause and Next icons + press-give feedback + horizontal swipe-to-skip
+ * - Clean Play/Pause and Next icons + press-give physics + horizontal swipe-to-skip
  */
 @Composable
-internal fun MornyeLiquidGlassMiniPlayer(
+fun MornyeLiquidGlassMiniPlayer(
     song: SongItem,
     isPlaying: Boolean,
     isLoading: Boolean,
@@ -118,8 +119,8 @@ internal fun MornyeLiquidGlassMiniPlayer(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.982f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed) 0.992f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "mornyeMiniPressScale",
     )
 
@@ -137,7 +138,12 @@ internal fun MornyeLiquidGlassMiniPlayer(
                     translationX = dragOffsetX
                     scaleX = pressScale
                     scaleY = pressScale
-                }.shadow(elevation = 10.dp, shape = capsuleShape, clip = false)
+                }.liquidGlassPress(
+                    enabled = true,
+                    maxSwellDp = 3.5.dp,
+                    maxLeanDp = 3.dp,
+                    highlightAlpha = if (darkTheme) 0.16f else 0.24f,
+                ).shadow(elevation = 10.dp, shape = capsuleShape, clip = false)
                 .clip(capsuleShape)
                 .liquidGlassRim(
                     shape = capsuleShape,
@@ -192,7 +198,7 @@ internal fun MornyeLiquidGlassMiniPlayer(
             cornerRadius = 32.dp,
             config = effectiveConfig,
             darkTheme = darkTheme,
-            refractionDepth = 0.42f,
+            refractionDepth = 0.54f,
             modifier = Modifier.matchParentSize(),
             fallbackContent =
                 song.previewThumbnailUrl?.let { url ->

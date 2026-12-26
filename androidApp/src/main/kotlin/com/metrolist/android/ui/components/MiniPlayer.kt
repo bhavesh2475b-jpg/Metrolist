@@ -150,6 +150,7 @@ import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.CrossfadeArtwork
 import com.metrolist.shared.ui.components.LiveBadge
 import com.metrolist.shared.ui.components.MiniPlayerActions
+import com.metrolist.shared.ui.components.MornyeLiquidGlassMiniPlayer
 import com.metrolist.shared.ui.components.PlayerSheetSurface
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.images.AsyncImage
@@ -165,6 +166,7 @@ import com.metrolist.shared.ui.haptics.MetrolistHaptics
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.player.shouldShowMusicVideoSurface
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.metrolist.shared.ui.utils.nativeBlurCompat
 import com.metrolist.shared.ui.utils.supportsNativeBlur
@@ -341,6 +343,49 @@ fun MiniPlayer(
             targetValue = if (isPlaying) 1f else 0.5f,
             label = "arcAlpha",
         )
+
+    val isTv = LocalIsTv.current
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val isMornyeMiniPlayer =
+        !useDesktopLayout &&
+            !isTv &&
+            (Settings.shared.miniPlayerType == MiniPlayerType.MORNYE || liquidGlassConfig.enabled)
+    if (isMornyeMiniPlayer) {
+        MornyeLiquidGlassMiniPlayer(
+            song = song,
+            isPlaying = isPlaying,
+            isLoading = isPlaybackLoading && miniPlayerActive,
+            progress = { progress.value },
+            canSkipNext = canSkipNext && !isListenTogetherGuest,
+            canSkipPrevious = canSkipPrevious && !isListenTogetherGuest,
+            playbackEnabled = true,
+            marqueeModifier = marqueeModifier,
+            onTogglePlay = {
+                hapticManager.perform(HapticEvent.PRESS)
+                if (isListenTogetherGuest) {
+                    playerConnection.setVolume(if (volume > 0.01f) 0f else 1f)
+                } else {
+                    playerConnection.togglePlayPause()
+                }
+            },
+            onSkipNext = {
+                hapticManager.perform(HapticEvent.PRESS)
+                playerConnection.skipToNext()
+            },
+            onSkipPrevious = {
+                hapticManager.perform(HapticEvent.PRESS)
+                playerConnection.skipToPrevious()
+            },
+            onExpand = {
+                hapticManager.perform(HapticEvent.PRESS)
+                onExpand()
+            },
+            modifier =
+                modifier
+                    .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier),
+        )
+        return
+    }
 
     Box(
         modifier =

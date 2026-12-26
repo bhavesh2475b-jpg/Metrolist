@@ -24,3 +24,5 @@ actual fun Modifier.liquidGlassBackdropEffect(
     refractionDepth: Float,
     rimIntensity: Float,
 ): Modifier = this.blur(blurRadius, BlurredEdgeTreatment.Rectangle)
+
+internal actual val liquidGlassShaderAppliesTint: Boolean = false

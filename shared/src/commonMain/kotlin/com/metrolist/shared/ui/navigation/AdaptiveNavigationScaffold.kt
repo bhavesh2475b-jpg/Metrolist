@@ -385,8 +385,9 @@ fun <T> AdaptiveNavigationScaffold(
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 val liquidGlassConfig = LocalLiquidGlassConfig.current
-                val backdropHost = rememberLiquidGlassBackdropHost()
-                val recordBackdrop = liquidGlassConfig.enabled && floatingBar
+                val externalBackdropHost = LocalLiquidGlassBackdropHost.current
+                val backdropHost = externalBackdropHost ?: rememberLiquidGlassBackdropHost()
+                val recordBackdrop = liquidGlassConfig.enabled && (floatingBar || externalBackdropHost != null) && !desktopRail
                 Box(
                     Modifier
                         .weight(1f)
@@ -400,9 +401,10 @@ fun <T> AdaptiveNavigationScaffold(
                             .liquidGlassBackdropSource(backdropHost, enabled = recordBackdrop),
                     ) {
                         // Custom navigation layouts use the same content color as a Material surface.
+                        // Clear the backdrop host inside recorded content so nested glass cannot recurse into itself.
                         CompositionLocalProvider(
                             LocalContentColor provides MaterialTheme.colorScheme.onSurface,
-                            LocalLiquidGlassBackdropHost provides if (recordBackdrop) backdropHost else null,
+                            LocalLiquidGlassBackdropHost provides null,
                             content = content,
                         )
                     }

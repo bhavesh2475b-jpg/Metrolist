@@ -370,6 +370,8 @@ import com.metrolist.shared.ui.screens.SupportPrompt
 import com.metrolist.shared.ui.screens.pageKey
 import com.metrolist.shared.ui.screens.toHomeSection
 import com.metrolist.shared.ui.settings.SettingsPageId
+import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
+import com.metrolist.shared.ui.theme.rememberLiquidGlassBackdropHost
 import com.metrolist.shared.ui.theme.resolveThemeSeedColor
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.metrolist.shared.ui.utils.LocalMouseScrollFactors
@@ -903,9 +905,8 @@ fun MetrolistApp(
         val isExpressiveMiniPlayer = Settings.shared.miniPlayerType == MiniPlayerType.EXPRESSIVE && !useDesktopMiniPlayer
         val isModernMiniPlayer = Settings.shared.miniPlayerType == MiniPlayerType.MODERN && !useDesktopMiniPlayer
         val isMornyeMiniPlayer =
-            (Settings.shared.miniPlayerType == MiniPlayerType.MORNYE ||
-                (isLiquidGlass && Settings.shared.liquidGlassPlayer)) &&
-                !useDesktopMiniPlayer && !isExpressiveMiniPlayer
+            (Settings.shared.miniPlayerType == MiniPlayerType.MORNYE || isLiquidGlass) &&
+                !useDesktopMiniPlayer
         val miniPlayerBottomSpacing =
             when {
                 isMornyeMiniPlayer -> ModernMiniPlayerBottomSpacing
@@ -1409,6 +1410,10 @@ fun MetrolistApp(
                         }
                     }
 
+                    val appBackdropHost = rememberLiquidGlassBackdropHost()
+                    CompositionLocalProvider(
+                        LocalLiquidGlassBackdropHost provides if (isLiquidGlass) appBackdropHost else null,
+                    ) {
                     Box(Modifier.fillMaxSize()) {
                         val playerHandlesBack by remember(playerBottomSheetState) {
                             derivedStateOf { playerBottomSheetState.progress > 0.2f && !playerBottomSheetState.isDismissed }
@@ -2065,6 +2070,7 @@ fun MetrolistApp(
                                 },
                             )
                         }
+                    }
                     }
 
                     PlaylistSnackbarHost(

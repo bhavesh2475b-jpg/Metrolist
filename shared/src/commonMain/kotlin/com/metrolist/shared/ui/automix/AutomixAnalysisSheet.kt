@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -192,6 +193,8 @@ import com.metrolist.shared.generated.resources.automix_status_fallback
 import com.metrolist.shared.generated.resources.automix_status_ready
 import com.metrolist.shared.generated.resources.automix_tempo_release_value
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassRim
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -263,11 +266,35 @@ fun AutomixAnalysisSheetContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        val liquidGlassConfig = LocalLiquidGlassConfig.current
+        val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        val glassCardColor =
+            if (liquidGlassConfig.enabled) {
+                if (darkTheme) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.52f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            }
+        val cardShape = RoundedCornerShape(18.dp)
+
         if (report == null) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (liquidGlassConfig.enabled) {
+                                Modifier.liquidGlassRim(
+                                    shape = cardShape,
+                                    config = liquidGlassConfig,
+                                    darkTheme = darkTheme,
+                                    intensity = 0.68f,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                shape = cardShape,
+                color = glassCardColor,
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -542,9 +569,23 @@ fun AutomixAnalysisSheetContent(
         // Expandable raw JSON report mirroring automix-engine output.
         val formattedJson = remember(report) { AutomixReportJson.format(report) }
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (liquidGlassConfig.enabled) {
+                            Modifier.liquidGlassRim(
+                                shape = cardShape,
+                                config = liquidGlassConfig,
+                                darkTheme = darkTheme,
+                                intensity = 0.68f,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
+            shape = cardShape,
+            color = glassCardColor,
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(
@@ -588,10 +629,33 @@ private fun AnalysisCard(
     title: String? = null,
     content: @Composable () -> Unit,
 ) {
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val cardShape = RoundedCornerShape(18.dp)
+    val containerColor =
+        if (liquidGlassConfig.enabled) {
+            if (darkTheme) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.52f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .then(
+                    if (liquidGlassConfig.enabled) {
+                        Modifier.liquidGlassRim(
+                            shape = cardShape,
+                            config = liquidGlassConfig,
+                            darkTheme = darkTheme,
+                            intensity = 0.68f,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        shape = cardShape,
+        color = containerColor,
     ) {
         Column(
             modifier = Modifier.padding(14.dp),

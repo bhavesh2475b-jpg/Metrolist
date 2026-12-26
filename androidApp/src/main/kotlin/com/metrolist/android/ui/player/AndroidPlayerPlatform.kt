@@ -10,10 +10,30 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,16 +41,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -83,6 +113,11 @@ import com.metrolist.shared.ui.menu.listenTogetherMenuAction
 import com.metrolist.shared.ui.player.PlayerArtworkCrossfade
 import com.metrolist.shared.ui.player.PlayerPlatform
 import com.metrolist.shared.ui.settings.SettingsPageId
+import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
+import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassPourMotion
+import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.viewmodels.LyricsUiState
 import com.metrolist.shared.viewmodels.PlayerViewModel
 import com.metrolist.shared.youtube.playback.PlaybackResource
@@ -544,12 +579,167 @@ class AndroidPlayerPlatform(
         LaunchedEffect(Unit) {
             if (liveState.report == null) playerConnection.analyzeAutomixPair()
         }
-        ModalSheet(onDismissRequest = onDismiss) {
-            AutomixAnalysisSheetContent(
-                state = liveState,
-                onReanalyze = playerConnection::analyzeAutomixPair,
-                onDismiss = onDismiss,
-            )
+        val liquidGlassConfig = LocalLiquidGlassConfig.current
+        if (liquidGlassConfig.enabled && !LocalIsTv.current) {
+            val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+            val scope = rememberCoroutineScope()
+            val density = LocalDensity.current
+            val openProgress = remember { Animatable(0f) }
+            var dragOffsetY by remember { mutableFloatStateOf(0f) }
+            val dismissThresholdPx = with(density) { 120.dp.toPx() }
+            val backdropHost = LocalLiquidGlassBackdropHost.current
+
+            LaunchedEffect(Unit) {
+                openProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
+                )
+            }
+
+            fun dismissWithAnimation() {
+                scope.launch {
+                    openProgress.animateTo(0f, animationSpec = tween(durationMillis = 190))
+                    onDismiss()
+                }
+            }
+
+            BackHandler { dismissWithAnimation() }
+
+            val sheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+            val sheetTint =
+                if (darkTheme) {
+                    Color(0xFF101016).copy(alpha = (0.46f - liquidGlassConfig.clarityFraction * 0.22f).coerceIn(0.22f, 0.50f))
+                } else {
+                    Color.White.copy(alpha = (0.74f - liquidGlassConfig.clarityFraction * 0.26f).coerceIn(0.44f, 0.80f))
+                }
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.22f * openProgress.value))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = ::dismissWithAnimation,
+                            ),
+                )
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .padding(top = 18.dp)
+                            .liquidGlassPourMotion(
+                                progress = openProgress.value,
+                                transformOrigin = TransformOrigin(0.5f, 1f),
+                                verticalOffsetPx = with(density) { 64.dp.toPx() },
+                            ).graphicsLayer {
+                                translationY = dragOffsetY.coerceAtLeast(0f)
+                            }.clip(sheetShape)
+                            .liquidGlassRim(
+                                shape = sheetShape,
+                                config = liquidGlassConfig,
+                                darkTheme = darkTheme,
+                                intensity = 0.95f,
+                            ),
+                ) {
+                    LiquidGlassSampledBackdrop(
+                        shape = sheetShape,
+                        cornerRadius = 32.dp,
+                        config = liquidGlassConfig,
+                        darkTheme = darkTheme,
+                        backdropHost = backdropHost,
+                        tintOverride = sheetTint,
+                        refractionDepth = 0.44f,
+                        chromaticAberration = if (liquidGlassConfig.fullLiquidGlass) 0.30f else 0.14f,
+                        modifier = Modifier.matchParentSize(),
+                        fallbackContent = {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        if (darkTheme) {
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                                        },
+                                    ),
+                            )
+                        },
+                    )
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .navigationBarsPadding(),
+                    ) {
+                        // Drag handle strip supports smooth swipe-down dismissal.
+                        Box(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(Unit) {
+                                        detectVerticalDragGestures(
+                                            onDragEnd = {
+                                                if (dragOffsetY > dismissThresholdPx) {
+                                                    dismissWithAnimation()
+                                                } else {
+                                                    scope.launch {
+                                                        Animatable(dragOffsetY).animateTo(
+                                                            0f,
+                                                            spring(dampingRatio = 0.68f, stiffness = 420f),
+                                                        ) { dragOffsetY = value }
+                                                    }
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                scope.launch {
+                                                    Animatable(dragOffsetY).animateTo(0f) { dragOffsetY = value }
+                                                }
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                                                change.consume()
+                                            },
+                                        )
+                                    }.padding(top = 12.dp, bottom = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .width(38.dp)
+                                        .height(4.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (darkTheme) {
+                                                Color.White.copy(alpha = 0.36f)
+                                            } else {
+                                                Color.Black.copy(alpha = 0.24f)
+                                            },
+                                        ),
+                            )
+                        }
+                        AutomixAnalysisSheetContent(
+                            state = liveState,
+                            onReanalyze = playerConnection::analyzeAutomixPair,
+                            onDismiss = ::dismissWithAnimation,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        } else {
+            ModalSheet(onDismissRequest = onDismiss) {
+                AutomixAnalysisSheetContent(
+                    state = liveState,
+                    onReanalyze = playerConnection::analyzeAutomixPair,
+                    onDismiss = onDismiss,
+                )
+            }
         }
     }
 

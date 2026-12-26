@@ -278,9 +278,12 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.settings.SettingsPageId
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
 import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
 import com.metrolist.shared.ui.theme.LocalPlayerDarkThemeColorScheme
+import com.metrolist.shared.ui.theme.liquidGlassBackdropSource
 import com.metrolist.shared.ui.theme.rememberArtworkSeedColor
+import com.metrolist.shared.ui.theme.rememberLiquidGlassBackdropHost
 import com.metrolist.shared.ui.tv.requestFocusWhenReady
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.utils.Logger
@@ -1852,6 +1855,8 @@ fun PlayerScreen(
                     }
                 }
 
+            val liquidGlassConfig = LocalLiquidGlassConfig.current
+            val playerBackdropHost = rememberLiquidGlassBackdropHost()
             CompositionLocalProvider(
                 LocalPlayerTrackArtwork provides trackPresentation.artwork,
                 LocalPlayerControlBlendMode provides BlendMode.SrcOver.takeIf { staticFullscreenArtwork },
@@ -1859,6 +1864,7 @@ fun PlayerScreen(
                 LocalPlayerContentActive provides contentActive,
                 LocalPlayerPositionActive provides (playerContentState.isPositionActive && !queueCoversPlayer),
                 LocalPlayerBackgroundAnimating provides (contentActive && isPlaying),
+                LocalLiquidGlassBackdropHost provides if (liquidGlassConfig.enabled) playerBackdropHost else null,
             ) {
                 Box(
                     modifier =
@@ -1871,11 +1877,16 @@ fun PlayerScreen(
                         modifier =
                             Modifier
                                 .fillMaxSize()
+                                .liquidGlassBackdropSource(playerBackdropHost, enabled = liquidGlassConfig.enabled),
+                    ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
                                 .background(backgroundColor),
                     )
 
                     if (isPlayerContentVisible && !isFullscreen) {
-                        val liquidGlassConfig = LocalLiquidGlassConfig.current
                         Box(Modifier.fillMaxSize()) {
                             if ((liquidGlassConfig.isPlayerGlassActive || playerType == PlayerType.MORNYE) && !showVideoSurface) {
                                 MornyeGlassPlayerBackground(
@@ -2090,6 +2101,7 @@ fun PlayerScreen(
                                 }
                             }
                         }
+                    }
                     }
 
                     SharedTransitionLayout(

@@ -5,6 +5,9 @@
 
 package com.metrolist.shared.ui.theme
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -18,8 +21,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -27,12 +32,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -41,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.metrolist.shared.settings.AppThemeStyle
 import com.metrolist.shared.settings.LiquidGlassAccent
 import com.metrolist.shared.settings.Settings
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -142,7 +152,10 @@ fun Modifier.liquidGlassBackdropSource(
             host.layer.record {
                 this@drawWithContent.drawContent()
             }
-            host.hasContent = host.layer.size.width > 0 && host.layer.size.height > 0
+            val ready = host.layer.size.width > 0 && host.layer.size.height > 0
+            if (host.hasContent != ready) {
+                host.hasContent = ready
+            }
             drawLayer(host.layer)
         }
 }
@@ -263,6 +276,9 @@ expect fun Modifier.liquidGlassBackdropEffect(
     rimIntensity: Float = 0f,
 ): Modifier
 
+/** Whether [liquidGlassBackdropEffect] already composites the optical tint in-shader (avoids double-tinting). */
+internal expect val liquidGlassShaderAppliesTint: Boolean
+
 /**
  * Renders the live recorded backdrop from [LocalLiquidGlassBackdropHost] aligned to this
  * surface's window coordinates and passed through the platform Liquid Glass refraction/blur shader.
@@ -277,7 +293,7 @@ fun LiquidGlassSampledBackdrop(
     backdropHost: LiquidGlassBackdropHost? = LocalLiquidGlassBackdropHost.current,
     tintOverride: Color? = null,
     refractionDepth: Float = config.restingRefractionDepth,
-    chromaticAberration: Float = if (config.fullLiquidGlass) 0.28f else 0.08f,
+    chromaticAberration: Float = if (config.fullLiquidGlass) 0.34f else 0.14f,
     rimIntensity: Float = if (config.outlines) 1f else 0f,
     fallbackContent: (@Composable BoxScope.() -> Unit)? = null,
 ) {
@@ -285,11 +301,13 @@ fun LiquidGlassSampledBackdrop(
     var myOrigin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
     val cornerRadiusPx = with(density) { cornerRadius.toPx() }
+    val hasRecordedBackdrop = backdropHost != null && backdropHost.hasContent
+    val shaderRuns = (hasRecordedBackdrop || fallbackContent != null) && liquidGlassShaderAppliesTint
     val rimLightTop =
         if (darkTheme) {
-            Color.White.copy(alpha = 0.12f * (0.4f + 0.6f * config.clarityFraction))
+            Color.White.copy(alpha = 0.14f * (0.4f + 0.6f * config.clarityFraction))
         } else {
-            Color.White.copy(alpha = 0.36f * (0.4f + 0.6f * config.clarityFraction))
+            Color.White.copy(alpha = 0.38f * (0.4f + 0.6f * config.clarityFraction))
         }
     Box(
         modifier =
@@ -297,7 +315,7 @@ fun LiquidGlassSampledBackdrop(
                 .clip(shape)
                 .onGloballyPositioned { coords -> myOrigin = coords.positionInRoot() },
     ) {
-        if (backdropHost != null && backdropHost.hasContent) {
+        if (hasRecordedBackdrop) {
             Box(
                 modifier =
                     Modifier
@@ -305,7 +323,7 @@ fun LiquidGlassSampledBackdrop(
                         .liquidGlassBackdropEffect(
                             blurRadius = config.blurRadiusDp,
                             tint = tint,
-                            saturation = if (darkTheme) 1.28f else 1.12f,
+                            saturation = if (darkTheme) 1.32f else 1.15f,
                             bodyShade = config.bodyShade(darkTheme),
                             fullMotion = config.fullLiquidGlass,
                             chromaticAberration = chromaticAberration,
@@ -328,7 +346,7 @@ fun LiquidGlassSampledBackdrop(
                         .liquidGlassBackdropEffect(
                             blurRadius = config.blurRadiusDp,
                             tint = tint,
-                            saturation = if (darkTheme) 1.25f else 1.10f,
+                            saturation = if (darkTheme) 1.28f else 1.12f,
                             bodyShade = config.bodyShade(darkTheme),
                             fullMotion = config.fullLiquidGlass,
                             chromaticAberration = chromaticAberration,
@@ -339,18 +357,21 @@ fun LiquidGlassSampledBackdrop(
                 content = fallbackContent,
             )
         }
-        // Subtle calibrated tint + top specular catchlight for readable icons & labels.
+        // Only apply a separate tint fill when the shader didn't already composite it.
+        // Always add a subtle top specular catchlight sheen so the glass surface reads optically.
         Box(
             modifier =
                 Modifier
                     .matchParentSize()
-                    .background(tint)
+                    .then(if (!shaderRuns) Modifier.background(tint) else Modifier)
                     .drawBehind {
                         if (cornerRadiusPx >= 0f) {
                             drawRect(
                                 brush =
                                     Brush.verticalGradient(
-                                        colors = listOf(rimLightTop, Color.Transparent),
+                                        0f to rimLightTop,
+                                        0.42f to Color.Transparent,
+                                        1f to Color.Transparent,
                                     ),
                             )
                         }
@@ -399,6 +420,145 @@ fun LiquidGlassPanel(
             fallbackContent = backdropContent,
         )
         content()
+    }
+}
+
+/**
+ * Mornye-inspired paint-only press & drag deformation (`mornye_glass_press.dart`):
+ * - Fixed subtle swell (`min(shortestSide * 0.08, 4.dp)`) under pointer
+ * - Anisotropic stretch along drag vector and orthogonal thinning
+ * - Soft radial white specular light following pointer position
+ * - Underdamped spring settle on release
+ *
+ * Uses [PointerEventPass.Initial] purely observationally so clicks, drags, and scrolls pass through.
+ */
+fun Modifier.liquidGlassPress(
+    enabled: Boolean = true,
+    maxSwellDp: Dp = 4.dp,
+    maxLeanDp: Dp = 3.dp,
+    highlightAlpha: Float = 0.18f,
+): Modifier {
+    if (!enabled) return this
+    return composed {
+        val density = LocalDensity.current
+        val scope = rememberCoroutineScope()
+        val pressAnim = remember { Animatable(0f) }
+        val dragXAnim = remember { Animatable(0f) }
+        val dragYAnim = remember { Animatable(0f) }
+        var pointerPos by remember { mutableStateOf(Offset.Unspecified) }
+        var downPos by remember { mutableStateOf(Offset.Unspecified) }
+
+        val maxSwellPx = with(density) { maxSwellDp.toPx() }
+        val maxLeanPx = with(density) { maxLeanDp.toPx() }
+        val dragNormPx = with(density) { 40.dp.toPx() }
+
+        this
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val primary = event.changes.firstOrNull() ?: continue
+                        if (primary.pressed && !primary.previousPressed) {
+                            downPos = primary.position
+                            pointerPos = primary.position
+                            scope.launch {
+                                pressAnim.animateTo(
+                                    1f,
+                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+                                )
+                            }
+                        } else if (primary.pressed && downPos != Offset.Unspecified) {
+                            pointerPos = primary.position
+                            val dx = ((primary.position.x - downPos.x) / dragNormPx).coerceIn(-1f, 1f)
+                            val dy = ((primary.position.y - downPos.y) / dragNormPx).coerceIn(-1f, 1f)
+                            scope.launch { dragXAnim.snapTo(dx) }
+                            scope.launch { dragYAnim.snapTo(dy) }
+                        } else if (!primary.pressed && primary.previousPressed) {
+                            downPos = Offset.Unspecified
+                            scope.launch {
+                                pressAnim.animateTo(
+                                    0f,
+                                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 380f),
+                                )
+                            }
+                            scope.launch {
+                                dragXAnim.animateTo(
+                                    0f,
+                                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+                                )
+                            }
+                            scope.launch {
+                                dragYAnim.animateTo(
+                                    0f,
+                                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }.graphicsLayer {
+                val p = pressAnim.value
+                if (p > 0.001f && size.width > 1f && size.height > 1f) {
+                    val shortest = min(size.width, size.height)
+                    val swell = min(shortest * 0.08f, maxSwellPx) * p
+                    val leanX = dragXAnim.value
+                    val leanY = dragYAnim.value
+                    val baseScaleX = 1f + swell / size.width
+                    val baseScaleY = 1f + swell / size.height
+                    scaleX = baseScaleX + (abs(leanX) * 0.045f - abs(leanY) * 0.022f) * p
+                    scaleY = baseScaleY + (abs(leanY) * 0.045f - abs(leanX) * 0.022f) * p
+                    translationX = leanX * maxLeanPx * p
+                    translationY = leanY * maxLeanPx * p
+                }
+            }.drawWithContent {
+                drawContent()
+                val p = pressAnim.value
+                if (p > 0.01f && pointerPos != Offset.Unspecified) {
+                    val radius = max(size.width, size.height) * 0.52f
+                    drawRect(
+                        brush =
+                            Brush.radialGradient(
+                                colors =
+                                    listOf(
+                                        Color.White.copy(alpha = highlightAlpha * p),
+                                        Color.Transparent,
+                                    ),
+                                center = pointerPos,
+                                radius = radius.coerceAtLeast(1f),
+                            ),
+                    )
+                }
+            }
+    }
+}
+
+/**
+ * Applies Mornye's `_MenuFlight` "pour-open" animation to a Liquid Glass menu or sheet:
+ * height leads immediately while width trails slightly, settling with an underdamped spring
+ * from [transformOrigin].
+ */
+@Composable
+fun Modifier.liquidGlassPourMotion(
+    progress: Float,
+    transformOrigin: TransformOrigin = TransformOrigin(0.5f, 1f),
+    verticalOffsetPx: Float = 44f,
+): Modifier {
+    val clamped = progress.coerceIn(0f, 1f)
+    // Height leads; width trails by 0.08 fraction matching Mornye's _widthDelay.
+    val widthTarget = ((clamped - 0.08f) / 0.92f).coerceIn(0f, 1f)
+    val smoothWidth by animateFloatAsState(
+        targetValue = widthTarget,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "liquidGlassPourWidth",
+    )
+    return this.graphicsLayer {
+        this.transformOrigin = transformOrigin
+        val sy = 0.24f + 0.76f * mornyeEase(clamped)
+        val sx = 0.52f + 0.48f * mornyeEase(smoothWidth)
+        scaleY = sy
+        scaleX = sx
+        translationY = (1f - mornyeEase(clamped)) * verticalOffsetPx
+        alpha = (clamped * 1.45f).coerceIn(0f, 1f)
     }
 }
 

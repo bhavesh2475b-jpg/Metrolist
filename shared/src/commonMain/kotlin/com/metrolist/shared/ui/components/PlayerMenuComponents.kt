@@ -30,7 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -44,6 +46,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 
 data class PlayerMenuAction(
@@ -64,6 +68,14 @@ fun PlayerMenuActionGroup(
     modifier: Modifier = Modifier,
 ) {
     if (actions.isEmpty()) return
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val containerColor =
+        if (liquidGlassConfig.enabled) {
+            if (darkTheme) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.54f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -85,12 +97,23 @@ fun PlayerMenuActionGroup(
                         .fillMaxWidth()
                         .animateContentSize()
                         .alpha(if (action.enabled) 1f else 0.6f)
-                        .tvFocusHighlight(shape)
+                        .then(
+                            if (liquidGlassConfig.enabled) {
+                                Modifier.liquidGlassRim(
+                                    shape = shape,
+                                    config = liquidGlassConfig,
+                                    darkTheme = darkTheme,
+                                    intensity = 0.62f,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ).tvFocusHighlight(shape)
                         .navigationPopupSource(shape),
                 shape = shape,
                 colors =
                     CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        containerColor = containerColor,
                     ),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             ) {
@@ -135,6 +158,20 @@ fun PlayerMenuPrimaryActions(
     if (actions.isEmpty()) return
 
     val appColorScheme = LocalPlayerAppColorScheme.current ?: MaterialTheme.colorScheme
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val tileColor =
+        if (liquidGlassConfig.enabled) {
+            if (darkTheme) Color.White.copy(alpha = 0.14f) else appColorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            appColorScheme.secondaryContainer
+        }
+    val tileContentColor =
+        if (liquidGlassConfig.enabled) {
+            if (darkTheme) Color.White else Color(0xFF141416)
+        } else {
+            appColorScheme.onSecondaryContainer
+        }
 
     // Intrinsic height keeps every tile as tall as the one whose label wraps.
     Row(
@@ -145,14 +182,25 @@ fun PlayerMenuPrimaryActions(
             val shape = connectedRowShape(index, actions.size)
             Surface(
                 shape = shape,
-                color = appColorScheme.secondaryContainer,
-                contentColor = appColorScheme.onSecondaryContainer,
+                color = tileColor,
+                contentColor = tileContentColor,
                 modifier =
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .heightIn(min = 80.dp)
-                        .playerMenuActionClickable(action, shape),
+                        .then(
+                            if (liquidGlassConfig.enabled) {
+                                Modifier.liquidGlassRim(
+                                    shape = shape,
+                                    config = liquidGlassConfig,
+                                    darkTheme = darkTheme,
+                                    intensity = 0.78f,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ).playerMenuActionClickable(action, shape),
             ) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 12.dp),
@@ -219,6 +267,14 @@ private fun PlayerMenuActionPairRow(
     labelStyle: TextStyle,
     gap: Dp,
 ) {
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val containerColor =
+        if (liquidGlassConfig.enabled) {
+            if (darkTheme) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.54f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
     Row(
         modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(gap),
@@ -227,14 +283,25 @@ private fun PlayerMenuActionPairRow(
             val shape = connectedRowShape(index, actions.size)
             Surface(
                 shape = shape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = containerColor,
                 modifier =
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .heightIn(min = 56.dp)
                         .alpha(if (action.enabled) 1f else 0.6f)
-                        .playerMenuActionClickable(action, shape),
+                        .then(
+                            if (liquidGlassConfig.enabled) {
+                                Modifier.liquidGlassRim(
+                                    shape = shape,
+                                    config = liquidGlassConfig,
+                                    darkTheme = darkTheme,
+                                    intensity = 0.62f,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ).playerMenuActionClickable(action, shape),
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp),

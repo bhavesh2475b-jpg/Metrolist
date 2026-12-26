@@ -8,10 +8,18 @@
 package com.metrolist.android.ui.menu
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +27,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +64,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -131,6 +153,11 @@ import com.metrolist.shared.ui.navigation.acceptsInput
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.navigation.rememberNavigationMotion
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
+import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassPourMotion
+import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.utils.formatPlaybackSpeed
 import com.metrolist.shared.viewmodels.PlayerViewModel
 import kotlinx.coroutines.launch
@@ -272,11 +299,11 @@ fun PlayerMenu(
     }
 
     val artistAction = artistNavigationMenuAction(currentSong?.artists.orEmpty(), onNavigateToArtist, onDismiss)
-    MediaMenuBottomSheet(
-        onDismissRequest = onDismiss,
-        scrollContent = false,
-        sheetState = menuSheetState,
-    ) {
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val useGlassMenu = liquidGlassConfig.enabled && !isTv
+
+    val menuBody: @Composable () -> Unit = {
         if (showVideoResolution) {
             VideoResolutionPage(
                 currentHeight = currentPlaybackResource?.videoHeight,
@@ -317,7 +344,13 @@ fun PlayerMenu(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             contentPadding =
                                 PaddingValues(
-                                    bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
+                                    top = if (useGlassMenu) 4.dp else 0.dp,
+                                    bottom =
+                                        if (useGlassMenu) {
+                                            16.dp
+                                        } else {
+                                            8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+                                        },
                                 ),
                         ) {
                             item {
@@ -339,12 +372,33 @@ fun PlayerMenu(
                             }
 
                             item {
+                                val volumeCardShape = RoundedCornerShape(28.dp)
+                                val volumeCardColor =
+                                    if (useGlassMenu) {
+                                        if (darkTheme) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.54f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    }
                                 Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(28.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (useGlassMenu) {
+                                                    Modifier.liquidGlassRim(
+                                                        shape = volumeCardShape,
+                                                        config = liquidGlassConfig,
+                                                        darkTheme = darkTheme,
+                                                        intensity = 0.62f,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
+                                    shape = volumeCardShape,
                                     colors =
                                         CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            containerColor = volumeCardColor,
                                         ),
                                 ) {
                                     Column(
@@ -589,7 +643,7 @@ fun PlayerMenu(
                                     actions =
                                         listOfNotNull(
                                             equalizerMenuAction(onOpen = {
-                                                if (isTv) {
+                                                if (isTv || useGlassMenu) {
                                                     showEqualizer = true
                                                 } else {
                                                     coroutineScope.launch {
@@ -611,6 +665,175 @@ fun PlayerMenu(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (useGlassMenu) {
+        LiquidGlassPlayerMenuContainer(
+            onDismiss = onDismiss,
+            enableRootBackHandler = !showPlaybackSpeed && !showVideoResolution,
+            content = menuBody,
+        )
+    } else {
+        MediaMenuBottomSheet(
+            onDismissRequest = onDismiss,
+            scrollContent = false,
+            sheetState = menuSheetState,
+        ) {
+            menuBody()
+        }
+    }
+}
+
+@Composable
+private fun LiquidGlassPlayerMenuContainer(
+    onDismiss: () -> Unit,
+    enableRootBackHandler: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val config = LocalLiquidGlassConfig.current
+    val backdropHost = LocalLiquidGlassBackdropHost.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val openProgress = remember { Animatable(0f) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val dismissThresholdPx = with(density) { 100.dp.toPx() }
+
+    LaunchedEffect(Unit) {
+        openProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        )
+    }
+
+    fun dismissWithAnimation() {
+        scope.launch {
+            openProgress.animateTo(0f, animationSpec = tween(durationMillis = 185))
+            onDismiss()
+        }
+    }
+
+    BackHandler(enabled = enableRootBackHandler) { dismissWithAnimation() }
+
+    val panelShape = RoundedCornerShape(30.dp)
+    val panelTint =
+        if (darkTheme) {
+            Color(0xFF14141A).copy(alpha = (0.48f - config.clarityFraction * 0.22f).coerceIn(0.22f, 0.52f))
+        } else {
+            Color.White.copy(alpha = (0.74f - config.clarityFraction * 0.26f).coerceIn(0.44f, 0.80f))
+        }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.26f * openProgress.value))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = ::dismissWithAnimation,
+                    ),
+        )
+        Box(
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+                    .heightIn(max = 680.dp)
+                    .liquidGlassPourMotion(
+                        progress = openProgress.value,
+                        transformOrigin = TransformOrigin(0.5f, 1f),
+                        verticalOffsetPx = with(density) { 56.dp.toPx() },
+                    ).graphicsLayer {
+                        translationY = dragOffsetY.coerceAtLeast(0f)
+                    }.shadow(elevation = 16.dp, shape = panelShape, clip = false)
+                    .clip(panelShape)
+                    .liquidGlassRim(
+                        shape = panelShape,
+                        config = config,
+                        darkTheme = darkTheme,
+                        intensity = 0.95f,
+                    ),
+        ) {
+            LiquidGlassSampledBackdrop(
+                shape = panelShape,
+                cornerRadius = 30.dp,
+                config = config,
+                darkTheme = darkTheme,
+                backdropHost = backdropHost,
+                tintOverride = panelTint,
+                refractionDepth = 0.52f,
+                chromaticAberration = if (config.fullLiquidGlass) 0.36f else 0.16f,
+                modifier = Modifier.matchParentSize(),
+                fallbackContent = {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                if (darkTheme) {
+                                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.84f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f)
+                                },
+                            ),
+                    )
+                },
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Drag handle pill supporting smooth swipe-down dismissal.
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = {
+                                        if (dragOffsetY > dismissThresholdPx) {
+                                            dismissWithAnimation()
+                                        } else {
+                                            scope.launch {
+                                                Animatable(dragOffsetY).animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.68f, stiffness = 420f),
+                                                ) { dragOffsetY = value }
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        scope.launch {
+                                            Animatable(dragOffsetY).animateTo(0f) { dragOffsetY = value }
+                                        }
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+                                        change.consume()
+                                    },
+                                )
+                            }.padding(top = 12.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (darkTheme) {
+                                        Color.White.copy(alpha = 0.36f)
+                                    } else {
+                                        Color.Black.copy(alpha = 0.24f)
+                                    },
+                                ),
+                    )
+                }
+                content()
             }
         }
     }

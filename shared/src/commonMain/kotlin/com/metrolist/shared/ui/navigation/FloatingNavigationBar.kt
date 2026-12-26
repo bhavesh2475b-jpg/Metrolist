@@ -5,7 +5,6 @@ package com.metrolist.shared.ui.navigation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
@@ -14,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -44,7 +44,11 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,17 +57,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.ui.components.focusOutline
+import com.metrolist.shared.ui.haptics.HapticEvent
+import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
 import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassPress
 import com.metrolist.shared.ui.theme.liquidGlassRim
+import kotlin.math.roundToInt
 
 val LocalFloatingNavBar = compositionLocalOf { false }
 
@@ -128,6 +138,7 @@ private fun <T> LiquidGlassNavigationBar(
     modifier: Modifier = Modifier,
 ) {
     val config = LocalLiquidGlassConfig.current
+    val haptics = rememberMetrolistHaptics()
     val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val pillItems = items.filter { it.key != separateKey }
     val separateItem = items.firstOrNull { it.key == separateKey }
@@ -156,7 +167,12 @@ private fun <T> LiquidGlassNavigationBar(
                     Modifier
                         .weight(1f, fill = true)
                         .height(GlassNavHeight)
-                        .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                        .liquidGlassPress(
+                            enabled = true,
+                            maxSwellDp = 3.dp,
+                            maxLeanDp = 2.5.dp,
+                            highlightAlpha = if (darkTheme) 0.14f else 0.22f,
+                        ).shadow(elevation = 10.dp, shape = CircleShape, clip = false)
                         .clip(CircleShape)
                         .liquidGlassRim(shape = CircleShape, config = config, darkTheme = darkTheme),
             ) {
@@ -165,7 +181,7 @@ private fun <T> LiquidGlassNavigationBar(
                     cornerRadius = GlassNavHeight / 2,
                     config = config,
                     darkTheme = darkTheme,
-                    refractionDepth = 0.45f,
+                    refractionDepth = 0.58f,
                     modifier = Modifier.matchParentSize(),
                 )
                 BoxWithConstraints(
@@ -174,43 +190,82 @@ private fun <T> LiquidGlassNavigationBar(
                             .fillMaxSize()
                             .padding(GlassNavPadding),
                 ) {
-                    val slotWidth = maxWidth / pillItems.size.coerceAtLeast(1)
-                    if (selectedIndex >= 0) {
-                        val indicatorOffset by animateDpAsState(
-                            targetValue = slotWidth * selectedIndex,
-                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                            label = "liquidGlassNavOffset",
-                        )
+                    val density = LocalDensity.current
+                    val itemCount = pillItems.size.coerceAtLeast(1)
+                    val slotWidth = maxWidth / itemCount
+                    val slotWidthPx = with(density) { slotWidth.toPx() }
+                    val trackWidthPx = with(density) { maxWidth.toPx() }
+
+                    var isDraggingLens by remember { mutableStateOf(false) }
+                    var dragCenterPx by remember { mutableFloatStateOf(0f) }
+                    var lastHapticSlot by remember { mutableIntStateOf(selectedIndex) }
+
+                    val targetCenterPx =
+                        if (isDraggingLens) {
+                            dragCenterPx
+                        } else {
+                            (selectedIndex.coerceAtLeast(0) + 0.5f) * slotWidthPx
+                        }
+                    val animatedCenterPx by animateFloatAsState(
+                        targetValue = targetCenterPx,
+                        animationSpec =
+                            if (isDraggingLens) {
+                                spring(dampingRatio = 0.86f, stiffness = 920f)
+                            } else {
+                                spring(dampingRatio = 0.68f, stiffness = 380f)
+                            },
+                        label = "liquidGlassLensCenter",
+                    )
+                    val lensScaleX by animateFloatAsState(
+                        targetValue = if (isDraggingLens) 1.18f else 1f,
+                        animationSpec = spring(dampingRatio = 0.60f, stiffness = 420f),
+                        label = "liquidGlassLensScaleX",
+                    )
+                    val lensScaleY by animateFloatAsState(
+                        targetValue = if (isDraggingLens) 1.20f else 1f,
+                        animationSpec = spring(dampingRatio = 0.60f, stiffness = 420f),
+                        label = "liquidGlassLensScaleY",
+                    )
+                    val lensAlpha by animateFloatAsState(
+                        targetValue = if (isDraggingLens) 0.24f else 0.16f,
+                        label = "liquidGlassLensAlpha",
+                    )
+
+                    if (selectedIndex >= 0 || isDraggingLens) {
                         val lensFill =
                             if (darkTheme) {
-                                Color.White.copy(alpha = 0.16f + (1f - config.clarityFraction) * 0.08f)
+                                Color.White.copy(alpha = lensAlpha + (1f - config.clarityFraction) * 0.08f)
                             } else {
-                                Color.Black.copy(alpha = 0.08f + (1f - config.clarityFraction) * 0.05f)
+                                Color.Black.copy(alpha = (lensAlpha * 0.55f) + (1f - config.clarityFraction) * 0.05f)
                             }
-                        // Moving lens pill inside the outer glass capsule (MornyeSelectionPill feel).
+                        // Moving lens pill that swells & tracks horizontal drag (MornyeSelectionPill feel).
                         Box(
                             modifier =
                                 Modifier
-                                    .offset(x = indicatorOffset)
-                                    .width(slotWidth)
+                                    .offset {
+                                        IntOffset((animatedCenterPx - slotWidthPx * 0.5f).roundToInt(), 0)
+                                    }.width(slotWidth)
                                     .fillMaxHeight()
-                                    .clip(CircleShape)
+                                    .graphicsLayer {
+                                        scaleX = lensScaleX
+                                        scaleY = lensScaleY
+                                    }.clip(CircleShape)
                                     .background(lensFill)
                                     .then(
                                         if (config.outlines) {
                                             Modifier.border(
-                                                width = 0.7.dp,
+                                                width = if (isDraggingLens) 1.dp else 0.7.dp,
                                                 brush =
                                                     Brush.verticalGradient(
                                                         colors =
                                                             if (darkTheme) {
                                                                 listOf(
-                                                                    Color.White.copy(alpha = 0.28f),
-                                                                    Color.White.copy(alpha = 0.04f),
+                                                                    Color.White.copy(alpha = if (isDraggingLens) 0.44f else 0.28f),
+                                                                    Color.White.copy(alpha = if (isDraggingLens) 0.10f else 0.04f),
                                                                 )
                                                             } else {
                                                                 listOf(
-                                                                    Color.White.copy(alpha = 0.70f),
+                                                                    Color.White.copy(alpha = if (isDraggingLens) 0.88f else 0.70f),
                                                                     Color.Black.copy(alpha = 0.06f),
                                                                 )
                                                             },
@@ -223,14 +278,57 @@ private fun <T> LiquidGlassNavigationBar(
                                     ),
                         )
                     }
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        pillItems.forEach { item ->
-                            val selected = item.key == selectedKey
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(pillItems, slotWidthPx, trackWidthPx, selectedKey) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { start ->
+                                            val minCenter = slotWidthPx * 0.5f
+                                            val maxCenter = (trackWidthPx - slotWidthPx * 0.5f).coerceAtLeast(minCenter)
+                                            isDraggingLens = true
+                                            dragCenterPx = start.x.coerceIn(minCenter, maxCenter)
+                                            lastHapticSlot = (dragCenterPx / slotWidthPx).toInt().coerceIn(0, pillItems.lastIndex)
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            val minCenter = slotWidthPx * 0.5f
+                                            val maxCenter = (trackWidthPx - slotWidthPx * 0.5f).coerceAtLeast(minCenter)
+                                            dragCenterPx = (dragCenterPx + dragAmount).coerceIn(minCenter, maxCenter)
+                                            val hoveredSlot = (dragCenterPx / slotWidthPx).toInt().coerceIn(0, pillItems.lastIndex)
+                                            if (hoveredSlot != lastHapticSlot) {
+                                                lastHapticSlot = hoveredSlot
+                                                haptics.perform(HapticEvent.PRESS)
+                                            }
+                                            change.consume()
+                                        },
+                                        onDragEnd = {
+                                            val targetIdx = (dragCenterPx / slotWidthPx).toInt().coerceIn(0, pillItems.lastIndex)
+                                            val targetItem = pillItems[targetIdx]
+                                            isDraggingLens = false
+                                            if (targetItem.key != selectedKey) {
+                                                onSelect(targetItem.key)
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            isDraggingLens = false
+                                        },
+                                    )
+                                },
+                    ) {
+                        val activeHoverIndex =
+                            if (isDraggingLens && slotWidthPx > 0f) {
+                                (dragCenterPx / slotWidthPx).toInt().coerceIn(0, pillItems.lastIndex)
+                            } else {
+                                selectedIndex
+                            }
+                        pillItems.forEachIndexed { index, item ->
+                            val selected = index == activeHoverIndex
                             val interactionSource = remember { MutableInteractionSource() }
                             val pressed by interactionSource.collectIsPressedAsState()
                             val pressScale by animateFloatAsState(
-                                targetValue = if (pressed) 1.08f else 1f,
-                                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                                targetValue = if (pressed || (isDraggingLens && selected)) 1.09f else 1f,
+                                animationSpec = spring(dampingRatio = 0.60f, stiffness = Spring.StiffnessMedium),
                                 label = "liquidGlassTabScale",
                             )
                             val itemColor by animateColorAsState(
@@ -245,7 +343,7 @@ private fun <T> LiquidGlassNavigationBar(
                                         .clip(CircleShape)
                                         .focusOutline(CircleShape)
                                         .selectable(
-                                            selected = selected,
+                                            selected = item.key == selectedKey,
                                             onClick = { onSelect(item.key) },
                                             role = Role.Tab,
                                             interactionSource = interactionSource,
@@ -284,8 +382,8 @@ private fun <T> LiquidGlassNavigationBar(
             val interactionSource = remember { MutableInteractionSource() }
             val pressed by interactionSource.collectIsPressedAsState()
             val pressScale by animateFloatAsState(
-                targetValue = if (pressed) 1.08f else 1f,
-                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+                targetValue = if (pressed) 1.10f else 1f,
+                animationSpec = spring(dampingRatio = 0.60f, stiffness = Spring.StiffnessMedium),
                 label = "liquidGlassSearchScale",
             )
             val orbTint =
@@ -305,7 +403,12 @@ private fun <T> LiquidGlassNavigationBar(
                         .graphicsLayer {
                             scaleX = pressScale
                             scaleY = pressScale
-                        }.shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                        }.liquidGlassPress(
+                            enabled = true,
+                            maxSwellDp = 3.5.dp,
+                            maxLeanDp = 3.dp,
+                            highlightAlpha = if (darkTheme) 0.18f else 0.26f,
+                        ).shadow(elevation = 10.dp, shape = CircleShape, clip = false)
                         .clip(CircleShape)
                         .liquidGlassRim(shape = CircleShape, config = config, darkTheme = darkTheme)
                         .focusOutline(CircleShape)
@@ -324,7 +427,7 @@ private fun <T> LiquidGlassNavigationBar(
                     config = config,
                     darkTheme = darkTheme,
                     tintOverride = orbTint,
-                    refractionDepth = 0.50f,
+                    refractionDepth = 0.62f,
                     modifier = Modifier.matchParentSize(),
                 )
                 Icon(
