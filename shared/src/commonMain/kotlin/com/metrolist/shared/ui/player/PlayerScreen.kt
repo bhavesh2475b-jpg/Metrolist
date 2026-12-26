@@ -278,6 +278,7 @@ import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.settings.SettingsPageId
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
 import com.metrolist.shared.ui.theme.LocalPlayerDarkThemeColorScheme
 import com.metrolist.shared.ui.theme.rememberArtworkSeedColor
 import com.metrolist.shared.ui.tv.requestFocusWhenReady
@@ -1874,8 +1875,16 @@ fun PlayerScreen(
                     )
 
                     if (isPlayerContentVisible && !isFullscreen) {
+                        val liquidGlassConfig = LocalLiquidGlassConfig.current
                         Box(Modifier.fillMaxSize()) {
-                            if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
+                            if (liquidGlassConfig.isPlayerGlassActive && !showVideoSurface) {
+                                MornyeGlassPlayerBackground(
+                                    sourceColor = gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
+                                    thumbnailUrl = currentSong?.displayThumbnail,
+                                    fullBleedArtwork = !useLandscapeLayout && !showVideoSurface,
+                                    isLyricsVisible = uiState.isLyricsVisible,
+                                )
+                            } else if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK && currentSong?.displayThumbnail != null) {
                                 PlayerBackgroundArtwork(currentSong.displayThumbnail!!, artworkCrossfade) { backgroundUrl ->
                                     PlayerBlurredArtworkBackground(
                                         thumbnailUrl = backgroundUrl,

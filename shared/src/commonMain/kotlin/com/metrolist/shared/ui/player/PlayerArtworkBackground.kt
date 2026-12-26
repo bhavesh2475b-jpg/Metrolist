@@ -89,6 +89,8 @@ import com.metrolist.shared.ui.components.PrefetchPlayerArtwork
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.playbackAnimationDelayMillis
 import com.metrolist.shared.ui.components.playbackAnimationOrigin
+import com.metrolist.shared.ui.theme.mornyeEasedGradientStops
+import com.metrolist.shared.ui.theme.mornyePlayerGradientColors
 import com.metrolist.shared.ui.utils.artworkHorizontalProgressiveBlur
 import com.metrolist.shared.ui.utils.supportsNativeBlur
 import com.metrolist.shared.ui.utils.toImageBitmap
@@ -230,6 +232,87 @@ internal fun LyricsPlayerBackground(
                             .fillMaxSize()
                             .alpha(alpha)
                             .background(backgroundColor),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Mornye-style cover-derived two-tone HSL gradient with dark-cover depth scaling
+ * and a 12-stop smoothstep fade to avoid banding behind Liquid Glass player controls.
+ */
+@Composable
+internal fun MornyeGlassPlayerBackground(
+    sourceColor: Color?,
+    thumbnailUrl: String?,
+    fullBleedArtwork: Boolean,
+    isLyricsVisible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val (targetTop, targetBottom) =
+        remember(sourceColor, fullBleedArtwork) {
+            mornyePlayerGradientColors(sourceColor = sourceColor, fullBleed = fullBleedArtwork)
+        }
+    val topColor by animateColorAsState(
+        targetValue = targetTop,
+        animationSpec = tween(durationMillis = 480),
+        label = "mornyeGlassTop",
+    )
+    val bottomColor by animateColorAsState(
+        targetValue = targetBottom,
+        animationSpec = tween(durationMillis = 480),
+        label = "mornyeGlassBottom",
+    )
+    val gradientStops =
+        remember(topColor, bottomColor) {
+            mornyeEasedGradientStops(from = topColor, to = bottomColor, start = 0f, end = 1f)
+        }
+    Box(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(
+                        brush =
+                            if (fullBleedArtwork && !isLyricsVisible) {
+                                Brush.verticalGradient(colorStops = gradientStops)
+                            } else {
+                                Brush.linearGradient(colorStops = gradientStops)
+                            },
+                    )
+                },
+    ) {
+        if (thumbnailUrl != null && !isLyricsVisible && fullBleedArtwork) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val artworkHeight = maxWidth.coerceAtMost(maxHeight * 0.68f)
+                AsyncImage(
+                    url = thumbnailUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(artworkHeight),
+                )
+                // Smoothstep fade from artwork edge directly into the muted cover gradient.
+                val fadeStops =
+                    remember(bottomColor) {
+                        mornyeEasedGradientStops(
+                            from = Color.Transparent,
+                            to = bottomColor,
+                            start = 0.42f,
+                            end = 1f,
+                        )
+                    }
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(artworkHeight + 2.dp)
+                            .drawBehind {
+                                drawRect(brush = Brush.verticalGradient(colorStops = fadeStops))
+                            },
                 )
             }
         }

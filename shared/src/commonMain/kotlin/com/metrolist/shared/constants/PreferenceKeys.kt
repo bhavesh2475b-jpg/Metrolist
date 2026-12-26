@@ -252,6 +252,15 @@ val AutomixQualityGateKey = "automixQualityGate"
 val AutomixKeyAnalysisKey = "automixKeyAnalysis"
 val AutomixShowTransitionUiKey = "automixShowTransitionUi"
 
+val AppThemeStyleKey = "appThemeStyle"
+val LiquidGlassAccentKey = "liquidGlassAccent"
+val LiquidGlassClarityKey = "liquidGlassClarity"
+val LiquidGlassOutlinesKey = "liquidGlassOutlines"
+val LiquidGlassFullKey = "liquidGlassFull"
+val LiquidGlassPlayerKey = "liquidGlassPlayer"
+val LiquidGlassPureBlackKey = "liquidGlassPureBlack"
+val LiquidGlassLyricsBlurKey = "liquidGlassLyricsBlur"
+
 enum class SongSortType {
     CREATE_DATE,
     NAME,

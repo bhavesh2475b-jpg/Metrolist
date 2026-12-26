@@ -98,14 +98,31 @@ fun MetrolistTheme(
     playerDarkColorScheme: ColorScheme? = null,
     content: @Composable () -> Unit,
 ) {
-    val baseColorScheme = colorScheme ?: rememberDynamicColorScheme(seedColor, darkTheme, seedFromArtwork)
+    val liquidGlassConfig = rememberLiquidGlassConfig()
+    val effectiveSeedColor = if (liquidGlassConfig.enabled) Color(liquidGlassConfig.accent.seedColor) else seedColor
+    val effectivePureBlack = pureBlack || (liquidGlassConfig.enabled && liquidGlassConfig.pureBlack)
+    val baseColorScheme =
+        colorScheme
+            ?: rememberDynamicColorScheme(
+                effectiveSeedColor,
+                darkTheme,
+                if (liquidGlassConfig.enabled) false else seedFromArtwork,
+            )
     val darkPlayerColorScheme =
         playerDarkColorScheme
-            ?: if (darkTheme && colorScheme == null) baseColorScheme else rememberDynamicColorScheme(seedColor, true, seedFromArtwork)
+            ?: if (darkTheme && colorScheme == null) {
+                baseColorScheme
+            } else {
+                rememberDynamicColorScheme(
+                    effectiveSeedColor,
+                    true,
+                    if (liquidGlassConfig.enabled) false else seedFromArtwork,
+                )
+            }
 
-    val colorScheme =
-        remember(baseColorScheme, pureBlack, darkTheme) {
-            if (darkTheme && pureBlack) {
+    val resolvedColorScheme =
+        remember(baseColorScheme, effectivePureBlack, darkTheme) {
+            if (darkTheme && effectivePureBlack) {
                 baseColorScheme.pureBlack()
             } else {
                 baseColorScheme
@@ -113,9 +130,12 @@ fun MetrolistTheme(
         }
 
     val motionScheme = remember { MotionScheme.expressive() }
-    val animatedColorScheme = animateColorScheme(colorScheme, motionScheme)
+    val animatedColorScheme = animateColorScheme(resolvedColorScheme, motionScheme)
 
-    CompositionLocalProvider(LocalPlayerDarkThemeColorScheme provides darkPlayerColorScheme) {
+    CompositionLocalProvider(
+        LocalPlayerDarkThemeColorScheme provides darkPlayerColorScheme,
+        LocalLiquidGlassConfig provides liquidGlassConfig,
+    ) {
         IosAppearanceProvider {
             MaterialExpressiveTheme(
                 colorScheme = animatedColorScheme,

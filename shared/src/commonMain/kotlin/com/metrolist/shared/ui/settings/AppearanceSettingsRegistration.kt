@@ -21,8 +21,10 @@ import com.metrolist.shared.generated.resources.*
 import com.metrolist.shared.settings.AndroidRefreshRateMode
 import com.metrolist.shared.settings.AnimatedCoverResolution
 import com.metrolist.shared.settings.AppLayout
+import com.metrolist.shared.settings.AppThemeStyle
 import com.metrolist.shared.settings.DensityScale
 import com.metrolist.shared.settings.LibraryGridColumnsRange
+import com.metrolist.shared.settings.LiquidGlassAccent
 import com.metrolist.shared.settings.MiniPlayerType
 import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.PlayerBackgroundStyle
@@ -38,6 +40,8 @@ import com.metrolist.shared.settings.isDesktopMac
 import com.metrolist.shared.settings.normalizeDefaultOpenTab
 import com.metrolist.shared.settings.updateDefaultOpenTab
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.theme.LiquidGlassConfig
+import com.metrolist.shared.ui.theme.rememberLiquidGlassConfig
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -179,6 +183,121 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     destination = SettingsPageId.FONTS,
                     description = stringResource(Res.string.settings_fonts_overview),
                 )
+            }
+        }
+        val liquidGlassConfig = rememberLiquidGlassConfig(settings)
+        val isLiquidGlass = settings.appThemeStyle == AppThemeStyle.LIQUID_GLASS
+        val themeStyleChoices =
+            listOf(
+                SettingsChoice(
+                    AppThemeStyle.MATERIAL.name,
+                    stringResource(Res.string.liquid_glass_style_material),
+                    preview = { ThemeStylePreview(AppThemeStyle.MATERIAL) },
+                ),
+                SettingsChoice(
+                    AppThemeStyle.LIQUID_GLASS.name,
+                    stringResource(Res.string.liquid_glass_style_glass),
+                    preview = { ThemeStylePreview(AppThemeStyle.LIQUID_GLASS) },
+                ),
+            )
+        val accentChoices =
+            LiquidGlassAccent.entries.map { accent ->
+                SettingsChoice(
+                    id = accent.name,
+                    label =
+                        stringResource(
+                            when (accent) {
+                                LiquidGlassAccent.BLUE -> Res.string.liquid_glass_accent_blue
+                                LiquidGlassAccent.RED -> Res.string.liquid_glass_accent_red
+                                LiquidGlassAccent.ORANGE -> Res.string.liquid_glass_accent_orange
+                                LiquidGlassAccent.GREEN -> Res.string.liquid_glass_accent_green
+                                LiquidGlassAccent.TEAL -> Res.string.liquid_glass_accent_teal
+                                LiquidGlassAccent.PURPLE -> Res.string.liquid_glass_accent_purple
+                                LiquidGlassAccent.PINK -> Res.string.liquid_glass_accent_pink
+                            },
+                        ),
+                    preview = { LiquidGlassAccentPreview(accent) },
+                )
+            }
+        group("liquidGlass", stringResource(Res.string.liquid_glass_section)) {
+            choice(
+                id = "appThemeStyle",
+                title = stringResource(Res.string.liquid_glass_theme_style),
+                description = stringResource(Res.string.liquid_glass_theme_style_desc),
+                valueLabel = themeStyleChoices.first { it.id == settings.appThemeStyle.name }.label,
+                choices = themeStyleChoices,
+                selectedChoiceId = settings.appThemeStyle.name,
+            ) { id ->
+                settings.appThemeStyle = AppThemeStyle.valueOf(id)
+            }
+            if (isLiquidGlass) {
+                choice(
+                    id = "liquidGlassAccent",
+                    title = stringResource(Res.string.liquid_glass_accent),
+                    valueLabel = accentChoices.first { it.id == settings.liquidGlassAccent.name }.label,
+                    choices = accentChoices,
+                    selectedChoiceId = settings.liquidGlassAccent.name,
+                ) { id ->
+                    settings.liquidGlassAccent = LiquidGlassAccent.valueOf(id)
+                }
+                custom(
+                    id = "liquidGlassPreview",
+                    title = stringResource(Res.string.liquid_glass_preview_label),
+                ) {
+                    LiquidGlassSettingsPreview(
+                        config = liquidGlassConfig,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val clarityPercent = (settings.liquidGlassClarity.coerceIn(0f, 1f) * 100f).roundToInt()
+                inlineSlider(
+                    id = "liquidGlassClarity",
+                    title = stringResource(Res.string.liquid_glass_clarity),
+                    description = stringResource(Res.string.liquid_glass_clarity_desc),
+                    valueLabel = "$clarityPercent%",
+                    value = settings.liquidGlassClarity.coerceIn(0f, 1f),
+                    defaultValue = LiquidGlassConfig.DEFAULT_CLARITY,
+                    range = 0f..1f,
+                    steps = 19,
+                ) { value ->
+                    settings.liquidGlassClarity = ((value * 20f).roundToInt() / 20f).coerceIn(0f, 1f)
+                }
+                switch(
+                    id = "liquidGlassOutlines",
+                    title = stringResource(Res.string.liquid_glass_outlines),
+                    description = stringResource(Res.string.liquid_glass_outlines_desc),
+                    checked = settings.liquidGlassOutlines,
+                ) { settings.liquidGlassOutlines = it }
+                switch(
+                    id = "liquidGlassFull",
+                    title = stringResource(Res.string.liquid_glass_full),
+                    description = stringResource(Res.string.liquid_glass_full_desc),
+                    checked = settings.liquidGlassFull,
+                ) { settings.liquidGlassFull = it }
+                switch(
+                    id = "liquidGlassPlayer",
+                    title = stringResource(Res.string.liquid_glass_player),
+                    description = stringResource(Res.string.liquid_glass_player_desc),
+                    checked = settings.liquidGlassPlayer,
+                ) { settings.liquidGlassPlayer = it }
+                switch(
+                    id = "liquidGlassPureBlack",
+                    title = stringResource(Res.string.liquid_glass_pure_black),
+                    description = stringResource(Res.string.liquid_glass_pure_black_desc),
+                    checked = settings.liquidGlassPureBlack,
+                ) { settings.liquidGlassPureBlack = it }
+                val lyricsBlurPercent = (settings.liquidGlassLyricsBlur.coerceIn(0f, 1.5f) * 100f).roundToInt()
+                inlineSlider(
+                    id = "liquidGlassLyricsBlur",
+                    title = stringResource(Res.string.liquid_glass_lyrics_blur),
+                    valueLabel = "$lyricsBlurPercent%",
+                    value = settings.liquidGlassLyricsBlur.coerceIn(0f, 1.5f),
+                    defaultValue = LiquidGlassConfig.DEFAULT_LYRICS_BLUR,
+                    range = 0f..1.5f,
+                    steps = 14,
+                ) { value ->
+                    settings.liquidGlassLyricsBlur = ((value * 10f).roundToInt() / 10f).coerceIn(0f, 1.5f)
+                }
             }
         }
         group("listAppearance", stringResource(Res.string.appearance_misc)) {

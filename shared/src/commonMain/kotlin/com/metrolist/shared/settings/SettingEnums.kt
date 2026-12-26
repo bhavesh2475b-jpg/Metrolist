@@ -14,6 +14,23 @@ enum class ThemeMode {
     PURE_BLACK,
 }
 
+enum class AppThemeStyle {
+    MATERIAL,
+    LIQUID_GLASS,
+}
+
+enum class LiquidGlassAccent(
+    val seedColor: Long,
+) {
+    BLUE(0xFF0A84FFL),
+    RED(0xFFFF453AL),
+    ORANGE(0xFFFF9F0AL),
+    GREEN(0xFF30D158L),
+    TEAL(0xFF40C8E0L),
+    PURPLE(0xFFBF5AF2L),
+    PINK(0xFFFF375FL),
+}
+
 enum class ResumeOnOpenMode {
     NOTHING,
     CONTINUE,

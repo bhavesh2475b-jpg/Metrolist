@@ -6280,4 +6280,34 @@
     <string name="automix_key_unknown">Unknown</string>
     <string name="automix_reason_harmonic_key">Compatible musical keys</string>
     <string name="automix_reason_key_clash">Avoids musical key clash</string>
+
+    <!-- Liquid Glass UI -->
+    <string name="liquid_glass_section">Liquid Glass</string>
+    <string name="liquid_glass_theme_style">Theme style</string>
+    <string name="liquid_glass_theme_style_desc">Switch between default Material and optional Mornye-style Liquid Glass</string>
+    <string name="liquid_glass_style_material">Material</string>
+    <string name="liquid_glass_style_glass">Liquid Glass</string>
+    <string name="liquid_glass_accent">Glass accent</string>
+    <string name="liquid_glass_accent_blue">Blue</string>
+    <string name="liquid_glass_accent_red">Red</string>
+    <string name="liquid_glass_accent_orange">Orange</string>
+    <string name="liquid_glass_accent_green">Green</string>
+    <string name="liquid_glass_accent_teal">Teal</string>
+    <string name="liquid_glass_accent_purple">Purple</string>
+    <string name="liquid_glass_accent_pink">Pink</string>
+    <string name="liquid_glass_clarity">Glass clarity</string>
+    <string name="liquid_glass_clarity_desc">Adjust glass translucency from frosted tinted to clear refractive</string>
+    <string name="liquid_glass_clarity_tinted">Tinted</string>
+    <string name="liquid_glass_clarity_clear">Clear</string>
+    <string name="liquid_glass_clarity_perf_note">Very clear glass uses stronger shader sampling and may raise GPU load during scrolling.</string>
+    <string name="liquid_glass_outlines">Glass outlines</string>
+    <string name="liquid_glass_outlines_desc">Show specular rim highlights and edge shading around glass surfaces</string>
+    <string name="liquid_glass_full">Full Liquid Glass</string>
+    <string name="liquid_glass_full_desc">Keep refraction shader active during motion instead of dropping to fast adaptive blur</string>
+    <string name="liquid_glass_player">Liquid Glass Now Playing</string>
+    <string name="liquid_glass_player_desc">Use muted cover-derived smoothstep gradient and floating glass controls on the player screen</string>
+    <string name="liquid_glass_pure_black">Pure black glass surfaces</string>
+    <string name="liquid_glass_pure_black_desc">Use true OLED black backgrounds in dark mode while keeping glass accents</string>
+    <string name="liquid_glass_lyrics_blur">Lyrics blur intensity</string>
+    <string name="liquid_glass_preview_label">Liquid Glass</string>
 </resources>

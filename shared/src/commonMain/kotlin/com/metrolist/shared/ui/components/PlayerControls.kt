@@ -122,6 +122,7 @@ import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -142,6 +143,11 @@ data class PlayerControlAction(
 
 @Composable
 internal fun playerInactiveControlContainerColor(): Color {
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    if (liquidGlassConfig.isPlayerGlassActive) {
+        val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+        return liquidGlassConfig.bodyTintColor(darkTheme)
+    }
     if (usesAdaptiveMonochromePlayerControls()) return adaptivePlayerControlContainerColor()
     if (usesSolidMonochromePlayerControls()) {
         return if (LocalPlayerDarkBackdrop.current) {
@@ -328,13 +334,19 @@ fun Modifier.playerControlAlpha(): Modifier {
 @Composable
 fun Modifier.playerControlBlend(): Modifier {
     val playerBackground = Settings.shared.playerBackgroundStyle
+    val liquidGlassActive = LocalLiquidGlassConfig.current.isPlayerGlassActive
     val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val blendMode = LocalPlayerControlBlendMode.current
     val alphaProvider = LocalPlayerControlAlpha.current
     return graphicsLayer {
         if (alphaProvider != null) alpha = alphaProvider()
         this.blendMode =
-            blendMode ?: if (playerBackground != PlayerBackgroundStyle.SOLID && darkTheme) BlendMode.Screen else BlendMode.SrcOver
+            blendMode
+                ?: if (!liquidGlassActive && playerBackground != PlayerBackgroundStyle.SOLID && darkTheme) {
+                    BlendMode.Screen
+                } else {
+                    BlendMode.SrcOver
+                }
         compositingStrategy = CompositingStrategy.Offscreen
     }
 }

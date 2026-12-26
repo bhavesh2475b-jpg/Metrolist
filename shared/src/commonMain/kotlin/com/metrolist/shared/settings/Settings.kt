@@ -42,10 +42,18 @@ import com.metrolist.shared.constants.AnimatedCoverCacheSizeKey
 import com.metrolist.shared.constants.AnimatedCoverResolutionKey
 import com.metrolist.shared.constants.AppIconKey
 import com.metrolist.shared.constants.AppLanguageKey
+import com.metrolist.shared.constants.AppThemeStyleKey
 import com.metrolist.shared.constants.AppleMusicArtistCacheJsonKey
 import com.metrolist.shared.constants.AppleMusicArtistImagesKey
 import com.metrolist.shared.constants.AppleMusicArtistVideoResolutionKey
 import com.metrolist.shared.constants.AppleMusicArtistVideosKey
+import com.metrolist.shared.constants.LiquidGlassAccentKey
+import com.metrolist.shared.constants.LiquidGlassClarityKey
+import com.metrolist.shared.constants.LiquidGlassFullKey
+import com.metrolist.shared.constants.LiquidGlassLyricsBlurKey
+import com.metrolist.shared.constants.LiquidGlassOutlinesKey
+import com.metrolist.shared.constants.LiquidGlassPlayerKey
+import com.metrolist.shared.constants.LiquidGlassPureBlackKey
 import com.metrolist.shared.constants.ArtistNameAliasesJsonKey
 import com.metrolist.shared.constants.AudioBoostDbKey
 import com.metrolist.shared.constants.AudioOffloadFailedBuildKey
@@ -433,6 +441,14 @@ class Settings(
     var selectedThemeColor by preference(0L)
     var themePaletteStyle by preference(ThemePaletteStyle.DYNAMIC)
     var matugenTheme by preference(MatugenThemeKey, false)
+    var appThemeStyle by preference(AppThemeStyleKey, AppThemeStyle.MATERIAL)
+    var liquidGlassAccent by preference(LiquidGlassAccentKey, LiquidGlassAccent.BLUE)
+    var liquidGlassClarity by preference(LiquidGlassClarityKey, 0.75f)
+    var liquidGlassOutlines by preference(LiquidGlassOutlinesKey, true)
+    var liquidGlassFull by preference(LiquidGlassFullKey, false)
+    var liquidGlassPlayer by preference(LiquidGlassPlayerKey, true)
+    var liquidGlassPureBlack by preference(LiquidGlassPureBlackKey, false)
+    var liquidGlassLyricsBlur by preference(LiquidGlassLyricsBlurKey, 1.0f)
 
     var appFont by preference(FontOption.SYSTEM)
     var androidCustomFontFile by preference(AndroidCustomFontFileKey, "")

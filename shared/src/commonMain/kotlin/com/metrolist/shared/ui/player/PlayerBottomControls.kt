@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,8 @@ import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.utils.Logger
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -120,6 +123,8 @@ internal fun PlayerBottomControls(
 ) {
     val hapticManager = rememberMetrolistHaptics()
     val playerConnection = LocalPlayerSession.current
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val glassDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val volume by playerConnection?.volume?.collectAsState() ?: remember { mutableFloatStateOf(1f) }
     var lastAudibleVolume by remember { mutableFloatStateOf(1f) }
 
@@ -179,7 +184,17 @@ internal fun PlayerBottomControls(
                         Modifier
                             .size(touchTarget)
                             .focusedPlayerBorder(CircleShape)
-                            .playerControlBlend(),
+                            .then(
+                                if (liquidGlassConfig.isPlayerGlassActive) {
+                                    Modifier.liquidGlassRim(
+                                        shape = CircleShape,
+                                        config = liquidGlassConfig,
+                                        darkTheme = glassDarkTheme,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ).playerControlBlend(),
                     colors =
                         IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = playerInactiveControlContainerColor(),
@@ -304,7 +319,17 @@ internal fun PlayerBottomControls(
                             .size(touchTarget)
                             .focusedPlayerBorder(CircleShape)
                             .navigationPopupSource()
-                            .playerControlBlend(),
+                            .then(
+                                if (liquidGlassConfig.isPlayerGlassActive) {
+                                    Modifier.liquidGlassRim(
+                                        shape = CircleShape,
+                                        config = liquidGlassConfig,
+                                        darkTheme = glassDarkTheme,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ).playerControlBlend(),
                     colors =
                         IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = playerInactiveControlContainerColor(),

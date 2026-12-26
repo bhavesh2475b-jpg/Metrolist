@@ -40,6 +40,7 @@ import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.components.FocusOutlineProvider
 import com.metrolist.shared.ui.haptics.MetrolistHapticsProvider
 import com.metrolist.shared.ui.theme.DefaultThemeColor
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
 import com.metrolist.shared.ui.theme.LocalPlayerDarkThemeColorScheme
 import com.metrolist.shared.ui.theme.MetrolistShapes
 import com.metrolist.shared.ui.theme.ThemeColorExtractor
@@ -47,6 +48,7 @@ import com.metrolist.shared.ui.theme.animateColorScheme
 import com.metrolist.shared.ui.theme.orIfIllegible
 import com.metrolist.shared.ui.theme.pureBlack
 import com.metrolist.shared.ui.theme.rememberDynamicColorScheme
+import com.metrolist.shared.ui.theme.rememberLiquidGlassConfig
 import com.metrolist.shared.ui.theme.shouldUseSystemDynamicColors
 import com.metrolist.shared.ui.theme.themeColorScheme
 import timber.log.Timber
@@ -65,13 +67,19 @@ fun MetrolistTheme(
     SystemBarIconContrast(darkTheme)
     val isTv = remember(context) { context.isAndroidTv() }
 
-    val baseColorScheme = rememberAppColorScheme(darkTheme, themeColor, themeColorFromArtwork, dynamicColor)
+    val liquidGlassConfig = rememberLiquidGlassConfig()
+    val effectiveThemeColor = if (liquidGlassConfig.enabled) Color(liquidGlassConfig.accent.seedColor) else themeColor
+    val effectiveDynamicColor = if (liquidGlassConfig.enabled) false else dynamicColor
+    val effectiveFromArtwork = if (liquidGlassConfig.enabled) false else themeColorFromArtwork
+    val effectivePureBlack = pureBlack || (liquidGlassConfig.enabled && liquidGlassConfig.pureBlack)
+
+    val baseColorScheme = rememberAppColorScheme(darkTheme, effectiveThemeColor, effectiveFromArtwork, effectiveDynamicColor)
     val playerDarkColorScheme =
-        if (darkTheme) baseColorScheme else rememberAppColorScheme(true, themeColor, themeColorFromArtwork, dynamicColor)
+        if (darkTheme) baseColorScheme else rememberAppColorScheme(true, effectiveThemeColor, effectiveFromArtwork, effectiveDynamicColor)
 
     val colorScheme =
-        remember(baseColorScheme, pureBlack, darkTheme) {
-            if (darkTheme && pureBlack) {
+        remember(baseColorScheme, effectivePureBlack, darkTheme) {
+            if (darkTheme && effectivePureBlack) {
                 baseColorScheme.pureBlack()
             } else {
                 baseColorScheme
@@ -86,7 +94,10 @@ fun MetrolistTheme(
         onDispose { }
     }
 
-    CompositionLocalProvider(LocalPlayerDarkThemeColorScheme provides playerDarkColorScheme) {
+    CompositionLocalProvider(
+        LocalPlayerDarkThemeColorScheme provides playerDarkColorScheme,
+        LocalLiquidGlassConfig provides liquidGlassConfig,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = animatedColorScheme,
             typography = getAppTypography(),
