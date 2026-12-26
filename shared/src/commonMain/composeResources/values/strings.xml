@@ -6266,4 +6266,18 @@
     <string name="automix_bars_reason_club">Extended club phrase mix</string>
     <string name="automix_bars_reason_extended">Extended melodic blend</string>
     <string name="automix_bars_reason_track_cap">Capped to track duration</string>
+    <string name="automix_key_analysis">Music key analyzer</string>
+    <string name="automix_key_analysis_desc">Detect musical keys (Camelot wheel) to favor harmonic blends and avoid key clashes</string>
+    <string name="automix_label_key">Musical key</string>
+    <string name="automix_label_key_match">Harmonic fit</string>
+    <string name="automix_key_off">Off</string>
+    <string name="automix_key_pending">Pending</string>
+    <string name="automix_key_perfect">Perfect match</string>
+    <string name="automix_key_harmonic">Harmonic</string>
+    <string name="automix_key_relative">Relative key</string>
+    <string name="automix_key_energy_shift">Energy shift</string>
+    <string name="automix_key_clash">Key clash</string>
+    <string name="automix_key_unknown">Unknown</string>
+    <string name="automix_reason_harmonic_key">Compatible musical keys</string>
+    <string name="automix_reason_key_clash">Avoids musical key clash</string>
 </resources>

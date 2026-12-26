@@ -249,6 +249,7 @@ val AutomixFrequencyStagingKey = "automixFrequencyStaging"
 val AutomixTempoReleaseSecondsKey = "automixTempoReleaseSeconds"
 val AutomixLoudnessControlKey = "automixLoudnessControl"
 val AutomixQualityGateKey = "automixQualityGate"
+val AutomixKeyAnalysisKey = "automixKeyAnalysis"
 val AutomixShowTransitionUiKey = "automixShowTransitionUi"
 
 enum class SongSortType {

@@ -689,6 +689,7 @@ internal class AndroidQueueTransitions(
                                 cueSensitivity = Settings.shared.automixCueSensitivity.toDouble(),
                                 releaseDurationSeconds = Settings.shared.automixTempoReleaseSeconds.toDouble(),
                                 qualityGateEnabled = Settings.shared.automixQualityGate,
+                                keyAnalysisEnabled = Settings.shared.automixKeyAnalysis,
                                 analyzedAtEpochMs = System.currentTimeMillis(),
                             ).also {
                                 pendingAutomixReport = it
@@ -907,6 +908,7 @@ internal class AndroidQueueTransitions(
                         cueSensitivity = Settings.shared.automixCueSensitivity.toDouble(),
                         releaseDurationSeconds = Settings.shared.automixTempoReleaseSeconds.toDouble(),
                         qualityGateEnabled = Settings.shared.automixQualityGate,
+                        keyAnalysisEnabled = Settings.shared.automixKeyAnalysis,
                         analyzedAtEpochMs = System.currentTimeMillis(),
                     )
 
@@ -914,8 +916,13 @@ internal class AndroidQueueTransitions(
                 val initial = buildReport()
                 pendingAutomixReport = initial
                 AutomixAnalysisStore.publishReport(initial)
-                val needsOutScan = !AutomixAnalysisStore.hasPreScannedTempo(outgoing.id)
-                val needsInScan = !AutomixAnalysisStore.hasPreScannedTempo(incoming.id)
+                val keyEnabled = Settings.shared.automixKeyAnalysis
+                val needsOutScan =
+                    !AutomixAnalysisStore.hasPreScannedTempo(outgoing.id) ||
+                        (keyEnabled && !AutomixAnalysisStore.hasPreScannedKey(outgoing.id))
+                val needsInScan =
+                    !AutomixAnalysisStore.hasPreScannedTempo(incoming.id) ||
+                        (keyEnabled && !AutomixAnalysisStore.hasPreScannedKey(incoming.id))
                 if (needsOutScan || needsInScan) {
                     AutomixAnalysisStore.updateStatus(AutomixAnalysisStatus.ANALYZING)
                 }

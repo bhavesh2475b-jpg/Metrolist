@@ -109,66 +109,92 @@ object AutomixEngine {
     }
 
     /**
-     * Multi-band positive log-energy flux emphasizing kick/bass (55%) and snare/hi-hat (25%)
-     * transients while stripping slow vocal swells and loudness compression pumping via local mean subtraction.
+     * Multi-band positive log-energy flux emphasizing kick/bass (60%), hi-hat/snare (22%), and
+     * full-band (18%) transients. Noise-gates silent frames at -48 dB so quiet background
+     * fluctuations never masquerade as drum attacks, then subtracts local moving average.
      */
     fun computeMultiBandFluxOnset(profile: AutomixTrackProfile): FloatArray {
         val n = min(min(profile.fullRmsDb.size, profile.lowBandDb.size), profile.highBandDb.size)
         if (n < 4) return profile.onsetStrength
+        val floorDb = -48f
         val raw = FloatArray(n)
         for (i in 1 until n) {
-            val dLow = max(0f, profile.lowBandDb[i] - profile.lowBandDb[i - 1])
-            val dHigh = max(0f, profile.highBandDb[i] - profile.highBandDb[i - 1])
-            val dFull = max(0f, profile.fullRmsDb[i] - profile.fullRmsDb[i - 1])
-            raw[i] = 0.55f * dLow + 0.25f * dHigh + 0.20f * dFull
+            val lowNow = max(floorDb, profile.lowBandDb[i])
+            val lowPrev = max(floorDb, profile.lowBandDb[i - 1])
+            val highNow = max(floorDb, profile.highBandDb[i])
+            val highPrev = max(floorDb, profile.highBandDb[i - 1])
+            val fullNow = max(floorDb, profile.fullRmsDb[i])
+            val fullPrev = max(floorDb, profile.fullRmsDb[i - 1])
+            val dLow = max(0f, lowNow - lowPrev)
+            val dHigh = max(0f, highNow - highPrev)
+            val dFull = max(0f, fullNow - fullPrev)
+            raw[i] = 0.60f * dLow + 0.22f * dHigh + 0.18f * dFull
         }
-        val win = max(4, (0.4 / profile.frameSeconds.coerceAtLeast(0.01)).roundToInt())
+        return adaptiveLocalFlux(raw, profile.frameSeconds, windowSeconds = 0.40, thresholdScale = 0.85f)
+    }
+
+    /** Dedicated low-band kick transient flux (noise-gated at -45 dB) to anchor tempo against vocal/synth clutter. */
+    fun computeKickFluxOnset(profile: AutomixTrackProfile): FloatArray {
+        val n = profile.lowBandDb.size
+        if (n < 4) return FloatArray(0)
+        val floorDb = -45f
+        val raw = FloatArray(n)
+        for (i in 1 until n) {
+            val now = max(floorDb, profile.lowBandDb[i])
+            val prev = max(floorDb, profile.lowBandDb[i - 1])
+            raw[i] = max(0f, now - prev)
+        }
+        return adaptiveLocalFlux(raw, profile.frameSeconds, windowSeconds = 0.45, thresholdScale = 0.90f)
+    }
+
+    private fun adaptiveLocalFlux(
+        raw: FloatArray,
+        frameSeconds: Double,
+        windowSeconds: Double,
+        thresholdScale: Float,
+    ): FloatArray {
+        val n = raw.size
+        val win = max(4, (windowSeconds / frameSeconds.coerceAtLeast(0.005)).roundToInt())
+        val prefix = DoubleArray(n + 1)
+        for (i in 0 until n) prefix[i + 1] = prefix[i] + raw[i]
         val flux = FloatArray(n)
         for (i in 0 until n) {
             val lo = max(0, i - win)
             val hi = min(n, i + win + 1)
-            var sum = 0f
-            for (k in lo until hi) sum += raw[k]
-            val localAvg = sum / max(1, hi - lo)
-            flux[i] = max(0f, raw[i] - 0.85f * localAvg)
+            val localAvg = ((prefix[hi] - prefix[lo]) / max(1, hi - lo)).toFloat()
+            flux[i] = max(0f, raw[i] - thresholdScale * localAvg)
         }
         return flux
     }
 
     /**
-     * Estimate a single track's canonical BPM independently using multi-band flux,
-     * variance-normalized Pearson autocorrelation, harmonic comb scoring (1x/2x/0.5x/3x),
-     * a broad 118 BPM log-Gaussian prior, and a dense 0.5 BPM grid + 0.1 BPM fine sweep.
+     * Estimate a single track's canonical BPM independently using noise-gated multi-band +
+     * kick-band variance-normalized Pearson autocorrelation, harmonic comb scoring,
+     * half/double-time pulse-train phase verification, and a 0.05 BPM fine refinement sweep.
      */
     fun estimateTrackTempo(profile: AutomixTrackProfile): AutomixCachedTempo? {
         val flux = computeMultiBandFluxOnset(profile)
+        val kickFlux = computeKickFluxOnset(profile)
         val n = flux.size
         val minFrames = max(80, (4.0 / profile.frameSeconds.coerceAtLeast(0.005)).roundToInt())
         if (n < minFrames || profile.frameSeconds <= 0.0) return null
 
         val frameRate = 1.0 / profile.frameSeconds
-        val minBpm = 65.0
-        val maxBpm = 175.0
+        val minBpm = 62.0
+        val maxBpm = 180.0
         val minLag = max(2, floor(frameRate * 60.0 / maxBpm).toInt())
         val maxLag = min(n / 2 - 1, ceil(frameRate * 60.0 / minBpm).toInt())
         if (maxLag <= minLag) return null
 
-        val mean = flux.average()
-        val centered = DoubleArray(n) { flux[it] - mean }
-        val variance = centered.sumOf { it * it } / n
-        if (variance < 1e-8) return null
-
         val maxAcfLag = min(n - 1, maxLag * 2 + 2)
-        val acf = DoubleArray(maxAcfLag + 1)
-        for (lag in max(1, minLag / 2)..maxAcfLag) {
-            val count = n - lag
-            var acc = 0.0
-            for (i in 0 until count) {
-                acc += centered[i] * centered[i + lag]
+        val multiAcf = normalizedAcf(flux, max(1, minLag / 2), maxAcfLag) ?: return null
+        val kickAcf = if (kickFlux.size == n) normalizedAcf(kickFlux, max(1, minLag / 2), maxAcfLag) else null
+        val acf =
+            if (kickAcf != null) {
+                DoubleArray(maxAcfLag + 1) { 0.65 * multiAcf[it] + 0.35 * kickAcf[it] }
+            } else {
+                multiAcf
             }
-            // Normalized Pearson correlation removes bias toward shorter lags.
-            acf[lag] = if (count > 0) max(0.0, acc / (count * variance)) else 0.0
-        }
 
         fun acfAt(lag: Double): Double {
             if (lag < 1.0 || lag >= maxAcfLag) return 0.0
@@ -177,20 +203,61 @@ object AutomixEngine {
             return acf[lo] + (acf[hi] - acf[lo]) * (lag - lo)
         }
 
+        // Phase-locked pulse-train score normalized against mean onset energy.
+        val fluxMean = flux.average().coerceAtLeast(1e-6)
+        val kickMean = if (kickFlux.size == n) kickFlux.average().coerceAtLeast(1e-6) else 1.0
+        fun pulseAlignmentScore(bpm: Double): Double {
+            val period = frameRate * 60.0 / bpm
+            if (period < 4.0 || period > n * 0.4) return 0.0
+            val phaseSteps = min(period.roundToInt(), 96).coerceAtLeast(8)
+            var best = 0.0
+            for (p in 0 until phaseSteps) {
+                val offset = p * (period / phaseSteps)
+                var sumMulti = 0.0
+                var sumKick = 0.0
+                var count = 0
+                var pos = offset
+                while (pos < n) {
+                    val idx = pos.roundToInt().coerceIn(0, n - 1)
+                    // Small ±1 frame tolerance handles slight human swing and Opus framing jitter.
+                    var mPeak = flux[idx]
+                    if (idx > 0 && flux[idx - 1] > mPeak) mPeak = flux[idx - 1]
+                    if (idx + 1 < n && flux[idx + 1] > mPeak) mPeak = flux[idx + 1]
+                    sumMulti += mPeak
+                    if (kickFlux.size == n) {
+                        var kPeak = kickFlux[idx]
+                        if (idx > 0 && kickFlux[idx - 1] > kPeak) kPeak = kickFlux[idx - 1]
+                        if (idx + 1 < n && kickFlux[idx + 1] > kPeak) kPeak = kickFlux[idx + 1]
+                        sumKick += kPeak
+                    }
+                    count++
+                    pos += period
+                }
+                if (count >= 4) {
+                    val multiNorm = (sumMulti / count) / fluxMean
+                    val kickNorm = if (kickFlux.size == n) (sumKick / count) / kickMean else multiNorm
+                    val combined = 0.55 * multiNorm + 0.45 * kickNorm
+                    if (combined > best) best = combined
+                }
+            }
+            return best
+        }
+
         fun combScore(bpm: Double): Double {
             val lag = frameRate * 60.0 / bpm
             if (lag < minLag || lag > maxLag) return 0.0
-            val octDist = ln(bpm / 118.0) / ln(2.0)
-            val prior = exp(-0.5 * (octDist / 0.70) * (octDist / 0.70))
+            val octDist = ln(bpm / 120.0) / ln(2.0)
+            // Broad 0.85-octave prior avoids pulling hip-hop/DnB into 120 BPM.
+            val prior = exp(-0.5 * (octDist / 0.85) * (octDist / 0.85))
             val harmonic =
                 acfAt(lag) +
                     0.50 * acfAt(lag * 2.0) +
-                    0.30 * acfAt(lag * 0.5) +
+                    0.25 * acfAt(lag * 0.5) +
                     0.15 * acfAt(lag * 3.0)
             return harmonic * prior
         }
 
-        // Dense 0.5 BPM grid directly eliminates integer-lag quantization error.
+        // Dense 0.5 BPM grid eliminates integer-lag quantization error.
         val steps = ((maxBpm - minBpm) * 2.0).roundToInt()
         val gridBpms = DoubleArray(steps + 1) { minBpm + 0.5 * it }
         val gridScores = DoubleArray(steps + 1) { combScore(gridBpms[it]) }
@@ -207,27 +274,57 @@ object AutomixEngine {
                 peaks += gridBpms[i] to gridScores[i]
             }
         }
-        var bestBpm = gridBpms[bestIdx]
-        var bestScore = gridScores[bestIdx]
-        if (bestScore <= 1e-6) return null
+        val initialBpm = gridBpms[bestIdx]
+        val initialScore = gridScores[bestIdx]
+        if (initialScore <= 1e-6) return null
 
-        // Fine 0.1 BPM sweep around the winning peak.
-        for (k in -10..10) {
-            val probe = (bestBpm + 0.1 * k).coerceIn(minBpm, maxBpm)
-            val s = combScore(probe)
-            if (s > bestScore) {
-                bestScore = s
+        // Verify top peaks + half/double-time octaves with pulse-train phase alignment.
+        val verifySet = LinkedHashSet<Double>()
+        peaks.sortedByDescending { it.second }.take(3).forEach { (b, _) ->
+            verifySet += b
+            if (b * 0.5 >= minBpm) verifySet += b * 0.5
+            if (b * 2.0 <= maxBpm) verifySet += b * 2.0
+        }
+        if (verifySet.isEmpty()) verifySet += initialBpm
+
+        var bestBpm = initialBpm
+        var bestJoint = Double.NEGATIVE_INFINITY
+        var bestPhaseAlign = 0.0
+        for (candidate in verifySet) {
+            val comb = combScore(candidate)
+            val align = pulseAlignmentScore(candidate)
+            val joint = comb * (0.65 + 0.35 * (align / 3.0).coerceIn(0.0, 1.5))
+            if (joint > bestJoint) {
+                bestJoint = joint
+                bestBpm = candidate
+                bestPhaseAlign = align
+            }
+        }
+
+        // Fine 0.05 BPM sweep (±1.2 BPM) locking exact fractional tempo to kick phase.
+        val anchorBpm = bestBpm
+        for (k in -24..24) {
+            val probe = (anchorBpm + 0.05 * k).coerceIn(minBpm, maxBpm)
+            val comb = combScore(probe)
+            val align = pulseAlignmentScore(probe)
+            val joint = comb * (0.65 + 0.35 * (align / 3.0).coerceIn(0.0, 1.5))
+            if (joint > bestJoint) {
+                bestJoint = joint
                 bestBpm = probe
+                bestPhaseAlign = align
             }
         }
 
         val medScore = median(gridScores.map { it }) + 1e-9
-        val confidence = ((bestScore / medScore - 1.0) / 4.0).coerceIn(0.0, 1.0)
+        val snrConf = ((combScore(bestBpm) / medScore - 1.0) / 4.0).coerceIn(0.0, 1.0)
+        val phaseConf = ((bestPhaseAlign - 1.2) / 2.2).coerceIn(0.0, 1.0)
+        val confidence = (0.60 * snrConf + 0.40 * phaseConf).coerceIn(0.0, 1.0)
+        val topScore = peaks.maxOfOrNull { it.second }?.takeIf { it > 0.0 } ?: initialScore
         val topCandidates =
-            (peaks.ifEmpty { listOf(bestBpm to bestScore) })
+            (peaks.ifEmpty { listOf(bestBpm to topScore) })
                 .sortedByDescending { it.second }
                 .take(8)
-                .map { (b, s) -> AutomixTempoCandidate(bpm = b, strength = (s / bestScore).coerceIn(0.0, 1.0)) }
+                .map { (b, s) -> AutomixTempoCandidate(bpm = b, strength = (s / topScore).coerceIn(0.0, 1.0)) }
 
         return AutomixCachedTempo(
             bpm = (bestBpm * 10.0).roundToInt() / 10.0,
@@ -236,6 +333,29 @@ object AutomixEngine {
             candidates = topCandidates,
             source = profile.source,
         )
+    }
+
+    private fun normalizedAcf(
+        signal: FloatArray,
+        minLag: Int,
+        maxLag: Int,
+    ): DoubleArray? {
+        val n = signal.size
+        val mean = signal.average()
+        val centered = DoubleArray(n) { signal[it] - mean }
+        var variance = 0.0
+        for (v in centered) variance += v * v
+        variance /= n
+        if (variance < 1e-8) return null
+        val acf = DoubleArray(maxLag + 1)
+        for (lag in minLag..maxLag) {
+            val count = n - lag
+            if (count <= 0) break
+            var acc = 0.0
+            for (i in 0 until count) acc += centered[i] * centered[i + lag]
+            acf[lag] = max(0.0, acc / (count * variance))
+        }
+        return acf
     }
 
     /** Whether a transition style relies on beat-grid alignment and tempo stretching. */
@@ -343,6 +463,7 @@ object AutomixEngine {
         transitionBars: Int = DEFAULT_TRANSITION_BARS,
         outgoingProfile: AutomixTrackProfile? = null,
         incomingProfile: AutomixTrackProfile? = null,
+        keyCompatibility: AutomixKeyCompatibility = AutomixKeyCompatibility.UNKNOWN,
     ): Pair<AutomixTransitionMode, String> {
         if (requestedMode != AutomixTransitionMode.AUTO) {
             return requestedMode to "manual"
@@ -579,13 +700,66 @@ object AutomixEngine {
             reason = "smooth_natural_fade",
         )
 
-        val winner = scored.maxByOrNull { it.second } ?: return AutomixTransitionMode.SMOOTH_BLEND to "smooth_natural_fade"
+        val adjusted =
+            when (keyCompatibility) {
+                AutomixKeyCompatibility.PERFECT_MATCH,
+                AutomixKeyCompatibility.RELATIVE_MATCH,
+                AutomixKeyCompatibility.HARMONIC,
+                -> scored.map { (mode, score, reason) ->
+                    val bonus =
+                        when (mode) {
+                            AutomixTransitionMode.HARMONIC_GLIDE -> 2.8
+                            AutomixTransitionMode.STEM_AWARE -> 1.8
+                            AutomixTransitionMode.FILTER_SWEEP -> 1.5
+                            AutomixTransitionMode.CLUB_BASS_SWAP -> 1.4
+                            AutomixTransitionMode.LOOP_MIX -> 1.0
+                            AutomixTransitionMode.DROP_CUT,
+                            AutomixTransitionMode.VINYL_BACKSPIN,
+                            -> -1.0
+                            else -> 0.0
+                        }
+                    val finalReason =
+                        if (mode == AutomixTransitionMode.HARMONIC_GLIDE && bonus > 0.0) {
+                            "harmonic_key_match"
+                        } else {
+                            reason
+                        }
+                    Triple(mode, score + bonus, finalReason)
+                }
+
+                AutomixKeyCompatibility.CLASH ->
+                    scored.map { (mode, score, reason) ->
+                        val delta =
+                            when (mode) {
+                                AutomixTransitionMode.HARMONIC_GLIDE -> -5.0
+                                AutomixTransitionMode.FILTER_SWEEP -> -3.0
+                                AutomixTransitionMode.STEM_AWARE -> -2.2
+                                AutomixTransitionMode.LOOP_MIX -> -1.8
+                                AutomixTransitionMode.CLUB_BASS_SWAP -> -1.2
+                                AutomixTransitionMode.DROP_CUT -> 2.4
+                                AutomixTransitionMode.DUB_THROW -> 2.2
+                                AutomixTransitionMode.ECHO_OUT -> 2.2
+                                AutomixTransitionMode.THUNDER_DROP -> 1.8
+                                AutomixTransitionMode.VINYL_BACKSPIN -> 1.8
+                                AutomixTransitionMode.REVERB_WASH -> 1.4
+                                AutomixTransitionMode.PHRASE_CUT -> 1.4
+                                AutomixTransitionMode.LOOP_ROLL -> 1.2
+                                else -> 0.0
+                            }
+                        val finalReason = if (delta >= 1.8) "key_clash_avoid" else reason
+                        Triple(mode, score + delta, finalReason)
+                    }
+
+                else -> scored
+            }
+
+        val winner = adjusted.maxByOrNull { it.second } ?: return AutomixTransitionMode.SMOOTH_BLEND to "smooth_natural_fade"
         return winner.first to winner.third
     }
 
     /**
      * Pick the best musical bar length from [TRANSITION_BAR_OPTIONS] for the selected
-     * transition style, BPM, track durations, and acoustic profile.
+     * transition style, BPM, track durations, acoustic profile, and key compatibility.
      */
     fun selectBestTransitionBars(
         requestedBars: Int,
@@ -596,6 +770,7 @@ object AutomixEngine {
         bothAnalyzed: Boolean,
         outgoingProfile: AutomixTrackProfile? = null,
         incomingProfile: AutomixTrackProfile? = null,
+        keyCompatibility: AutomixKeyCompatibility = AutomixKeyCompatibility.UNKNOWN,
     ): Pair<Int, String> {
         if (requestedBars > AUTO_TRANSITION_BARS) {
             return requestedBars.coerceIn(MIN_TRANSITION_BARS, MAX_TRANSITION_BARS) to "manual"
@@ -617,7 +792,7 @@ object AutomixEngine {
             }
         val tailDrop = outSummary?.tailDropDb ?: 0.0
 
-        val (idealBars, reason) =
+        val (rawIdealBars, reason) =
             when (selectedMode) {
                 AutomixTransitionMode.DROP_CUT,
                 AutomixTransitionMode.VINYL_BACKSPIN,
@@ -691,13 +866,27 @@ object AutomixEngine {
                 ) to "auto_bars_extended"
             }
 
+        val idealBars =
+            when (keyCompatibility) {
+                AutomixKeyCompatibility.PERFECT_MATCH,
+                AutomixKeyCompatibility.HARMONIC,
+                AutomixKeyCompatibility.RELATIVE_MATCH,
+                -> min(MAX_TRANSITION_BARS, (rawIdealBars * 1.25).roundToInt())
+                AutomixKeyCompatibility.CLASH -> max(2, (rawIdealBars * 0.65).roundToInt())
+                else -> rawIdealBars
+            }
         val cappedIdeal = min(idealBars, maxFitBars)
         val snapped =
             TRANSITION_BAR_OPTIONS
                 .filter { it <= maxFitBars }
                 .minByOrNull { abs(it - cappedIdeal) }
                 ?: MIN_TRANSITION_BARS
-        val finalReason = if (cappedIdeal < idealBars) "auto_bars_track_cap" else reason
+        val finalReason =
+            when {
+                cappedIdeal < idealBars -> "auto_bars_track_cap"
+                keyCompatibility == AutomixKeyCompatibility.CLASH && idealBars < rawIdealBars -> "key_clash_avoid"
+                else -> reason
+            }
         return snapped to finalReason
     }
 
@@ -789,7 +978,10 @@ object AutomixEngine {
         return bestPair
     }
 
-    /** Build a beat grid synced to local onset strength peaks at the selected tempo. */
+    /**
+     * Build a beat grid using Ellis (2007) Dynamic Programming beat tracking over the
+     * onset envelope, then extrapolate smoothly to cover [durationSeconds].
+     */
     fun trackBeats(
         onset: FloatArray,
         sampleRate: Int,
@@ -800,55 +992,86 @@ object AutomixEngine {
         val safeBpm = tempoBpm.coerceIn(MIN_TEMPO_BPM * 0.5, MAX_TEMPO_BPM * 2.0)
         val beatPeriod = 60.0 / safeBpm
         val safeDuration = durationSeconds.coerceAtLeast(beatPeriod * 2)
-        if (onset.size < 4 || sampleRate <= 0 || hopLength <= 0) {
+        if (onset.size < 8 || sampleRate <= 0 || hopLength <= 0) {
             val grid = buildUniformBeats(0.0, safeDuration, beatPeriod)
             return AutomixBeatAnalysis(safeBpm, listOf(AutomixTempoCandidate(safeBpm, 1.0)), grid, safeDuration)
         }
         val frameSeconds = hopLength.toDouble() / sampleRate.toDouble()
-        val periodFrames = max(1, (beatPeriod / frameSeconds).roundToInt())
-        val phaseCount = min(periodFrames, onset.size)
-        var bestPhase = 0
-        var bestEnergy = Double.NEGATIVE_INFINITY
-        for (phase in 0 until phaseCount) {
-            var energy = 0.0
-            var idx = phase
-            var count = 0
-            while (idx < onset.size) {
-                energy += onset[idx]
-                idx += periodFrames
-                count++
-            }
-            val avg = if (count > 0) energy / count else 0.0
-            if (avg > bestEnergy) {
-                bestEnergy = avg
-                bestPhase = phase
-            }
+        val periodFrames = max(2, (beatPeriod / frameSeconds).roundToInt())
+        val n = min(onset.size, 6_000)
+
+        // Smooth onset lightly with a 3-tap kernel and normalize for stable DP tightness weighting.
+        val smooth = DoubleArray(n)
+        for (i in 0 until n) {
+            val left = if (i > 0) onset[i - 1].toDouble() else onset[i].toDouble()
+            val right = if (i + 1 < n) onset[i + 1].toDouble() else onset[i].toDouble()
+            smooth[i] = 0.25 * left + 0.50 * onset[i].toDouble() + 0.25 * right
+        }
+        val mean = smooth.average()
+        var variance = 0.0
+        for (v in smooth) variance += (v - mean) * (v - mean)
+        val std = sqrt(variance / n).coerceAtLeast(1e-6)
+        val normOnset = DoubleArray(n) { max(0.0, (smooth[it] - mean) / std) }
+
+        val minStep = max(2, floor(periodFrames * 0.67).toInt())
+        val maxStep = min(n - 1, ceil(periodFrames * 1.50).toInt())
+        if (maxStep <= minStep || n <= maxStep + 1) {
+            val grid = buildUniformBeats(0.0, safeDuration, beatPeriod)
+            return AutomixBeatAnalysis(safeBpm, listOf(AutomixTempoCandidate(safeBpm, 1.0)), grid, safeDuration)
         }
 
-        val beats = mutableListOf<Double>()
-        val searchRadius = max(1, (periodFrames * 0.14).roundToInt())
-        var cursor = bestPhase * frameSeconds
-        while (cursor <= safeDuration) {
-            val centerFrame = (cursor / frameSeconds).roundToInt().coerceIn(0, onset.lastIndex)
-            val lo = max(0, centerFrame - searchRadius)
-            val hi = min(onset.lastIndex, centerFrame + searchRadius)
-            var peakFrame = centerFrame
-            var peakVal = onset[centerFrame]
-            for (f in lo..hi) {
-                if (onset[f] > peakVal) {
-                    peakVal = onset[f]
-                    peakFrame = f
+        // Precompute log-period transition penalty (Ellis tightness ~100 scaled cleanly to normalized onset).
+        val tightness = 140.0
+        val penalty = DoubleArray(maxStep - minStep + 1) { idx ->
+            val p = minStep + idx
+            val d = ln(p.toDouble() / periodFrames.toDouble())
+            -tightness * d * d
+        }
+
+        val cumScore = DoubleArray(n)
+        val prevBeat = IntArray(n) { -1 }
+        for (t in 0 until n) {
+            var bestPrevScore = 0.0
+            var bestPrevIdx = -1
+            if (t >= minStep) {
+                val pMax = min(maxStep, t)
+                for (p in minStep..pMax) {
+                    val candidate = cumScore[t - p] + penalty[p - minStep]
+                    if (bestPrevIdx == -1 || candidate > bestPrevScore) {
+                        bestPrevScore = candidate
+                        bestPrevIdx = t - p
+                    }
                 }
             }
-            val snappedTime = (peakFrame * frameSeconds).coerceIn(0.0, safeDuration)
-            if (beats.isEmpty() || snappedTime - beats.last() >= beatPeriod * 0.55) {
-                beats += snappedTime
-            }
-            cursor += beatPeriod
+            cumScore[t] = normOnset[t] + bestPrevScore
+            prevBeat[t] = bestPrevIdx
         }
+
+        // Pick highest-scoring terminal beat in the last 1.5 beat periods.
+        val tailStart = max(0, n - ceil(periodFrames * 1.5).toInt())
+        var endIdx = tailStart
+        for (t in tailStart + 1 until n) {
+            if (cumScore[t] > cumScore[endIdx]) endIdx = t
+        }
+        val traced = mutableListOf<Double>()
+        var cursor = endIdx
+        while (cursor >= 0) {
+            traced += (cursor * frameSeconds).coerceIn(0.0, safeDuration)
+            cursor = prevBeat[cursor]
+        }
+        traced.reverse()
+
+        // Extrapolate smoothly past the captured window to cover full track duration.
+        val beats = traced.toMutableList()
         if (beats.size < 4) {
             beats.clear()
             beats.addAll(buildUniformBeats(0.0, safeDuration, beatPeriod))
+        } else {
+            var nextTime = beats.last() + beatPeriod
+            while (nextTime <= safeDuration) {
+                beats += nextTime
+                nextTime += beatPeriod
+            }
         }
         return AutomixBeatAnalysis(
             tempoBpm = safeBpm,
@@ -1981,6 +2204,7 @@ object AutomixEngine {
         cueSensitivity: Double = DEFAULT_CUE_SENSITIVITY,
         releaseDurationSeconds: Double = DEFAULT_TEMPO_RELEASE_SECONDS,
         qualityGateEnabled: Boolean = true,
+        keyAnalysisEnabled: Boolean = true,
         analyzedAtEpochMs: Long = 0L,
     ): AutomixAnalysisReport {
         val requestedBars =
@@ -2056,6 +2280,10 @@ object AutomixEngine {
         val outCandidates = outCachedTempo?.candidates ?: emptyList()
         val inCandidates = inCachedTempo?.candidates ?: emptyList()
 
+        val outKey = if (keyAnalysisEnabled) AutomixAnalysisStore.getCachedKey(outgoingSong.id) else null
+        val inKey = if (keyAnalysisEnabled) AutomixAnalysisStore.getCachedKey(incomingSong.id) else null
+        val keyCompatibility = AutomixKeyAnalyzer.compatibility(outKey, inKey, keyAnalysisEnabled)
+
         // Step 3: Select the best-fitting transition style when AUTO mode is active.
         val (selectedMode, selectionReason) =
             selectBestTransitionMode(
@@ -2068,6 +2296,7 @@ object AutomixEngine {
                 transitionBars = requestedBars,
                 outgoingProfile = outgoingProfile,
                 incomingProfile = incomingProfile,
+                keyCompatibility = keyCompatibility,
             )
 
         // Step 4: Select the best-fitting transition length when AUTO bars are active.
@@ -2081,6 +2310,7 @@ object AutomixEngine {
                 bothAnalyzed = bothAnalyzed,
                 outgoingProfile = outgoingProfile,
                 incomingProfile = incomingProfile,
+                keyCompatibility = keyCompatibility,
             )
         val transitionBeats = bars * PULSES_PER_BAR
 
@@ -2240,6 +2470,14 @@ object AutomixEngine {
             incomingBpmConfidence = inConfidence,
             outgoingTempoSource = outTempoSource,
             incomingTempoSource = inTempoSource,
+            keyAnalysisEnabled = keyAnalysisEnabled,
+            outgoingKeyName = outKey?.keyName.orEmpty(),
+            outgoingKeyCamelot = outKey?.camelotCode.orEmpty(),
+            outgoingKeyConfidence = outKey?.confidence ?: 0.0,
+            incomingKeyName = inKey?.keyName.orEmpty(),
+            incomingKeyCamelot = inKey?.camelotCode.orEmpty(),
+            incomingKeyConfidence = inKey?.confidence ?: 0.0,
+            keyCompatibility = keyCompatibility,
             incomingMatchedBpm = if (bothAnalyzed) planInBpm * stretchRate else 0.0,
             incomingTimeStretchRate = stretchRate,
             outgoingCueCandidateSeconds = outCue.candidateSeconds,

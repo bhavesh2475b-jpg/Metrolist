@@ -20,6 +20,7 @@ object AutomixAnalysisStore {
     private val profileLock = Any()
     private val profiles = LinkedHashMap<String, AutomixTrackProfile>(16, 0.75f, true)
     private val tempoCache = LinkedHashMap<String, AutomixCachedTempo>(16, 0.75f, true)
+    private val keyCache = LinkedHashMap<String, AutomixCachedKey>(16, 0.75f, true)
 
     private val mutableLatestReport = MutableStateFlow<AutomixAnalysisReport?>(null)
     val latestReport: StateFlow<AutomixAnalysisReport?> = mutableLatestReport.asStateFlow()
@@ -63,6 +64,40 @@ object AutomixAnalysisStore {
     fun hasPreScannedTempo(songId: String): Boolean =
         synchronized(profileLock) {
             tempoCache[songId]?.source == AutomixTempoSource.PRE_SCANNED
+        }
+
+    fun getCachedKey(songId: String): AutomixCachedKey? =
+        synchronized(profileLock) {
+            keyCache[songId]
+        }
+
+    fun hasPreScannedKey(songId: String): Boolean =
+        synchronized(profileLock) {
+            keyCache[songId]?.source == AutomixTempoSource.PRE_SCANNED
+        }
+
+    fun saveCachedKey(
+        songId: String,
+        key: AutomixCachedKey,
+    ): AutomixCachedKey =
+        synchronized(profileLock) {
+            val existing = keyCache[songId]
+            val shouldReplace =
+                when {
+                    existing == null -> true
+                    key.source == AutomixTempoSource.PRE_SCANNED && existing.source != AutomixTempoSource.PRE_SCANNED -> true
+                    existing.source == AutomixTempoSource.PRE_SCANNED && key.source != AutomixTempoSource.PRE_SCANNED -> false
+                    key.analyzedFrames >= existing.analyzedFrames + 8 && key.confidence >= existing.confidence - 0.08 -> true
+                    key.confidence > existing.confidence + 0.12 -> true
+                    else -> false
+                }
+            val chosen = if (existing == null || shouldReplace) key else existing
+            keyCache[songId] = chosen
+            while (keyCache.size > MAX_CACHED_PROFILES) {
+                val oldestKey = keyCache.entries.firstOrNull()?.key ?: break
+                keyCache.remove(oldestKey)
+            }
+            chosen
         }
 
     fun saveCachedTempo(
@@ -183,6 +218,7 @@ object AutomixAnalysisStore {
         synchronized(profileLock) {
             profiles.clear()
             tempoCache.clear()
+            keyCache.clear()
         }
         mutableLatestReport.value = null
         mutableAnalysisStatus.value = AutomixAnalysisStatus.IDLE

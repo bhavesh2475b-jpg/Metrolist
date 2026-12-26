@@ -59,6 +59,7 @@ import com.metrolist.shared.constants.AutoPureBlackKey
 import com.metrolist.shared.constants.AutomixCueSensitivityKey
 import com.metrolist.shared.constants.AutomixEnabledKey
 import com.metrolist.shared.constants.AutomixFrequencyStagingKey
+import com.metrolist.shared.constants.AutomixKeyAnalysisKey
 import com.metrolist.shared.constants.AutomixLoudnessControlKey
 import com.metrolist.shared.constants.AutomixOutgoingFillKey
 import com.metrolist.shared.constants.AutomixQualityGateKey
@@ -590,6 +591,7 @@ class Settings(
     var automixTempoReleaseSeconds by preference(AutomixTempoReleaseSecondsKey, AutomixEngine.DEFAULT_TEMPO_RELEASE_SECONDS.toFloat())
     var automixLoudnessControl by preference(AutomixLoudnessControlKey, true)
     var automixQualityGate by preference(AutomixQualityGateKey, true)
+    var automixKeyAnalysis by preference(AutomixKeyAnalysisKey, true)
     var automixShowTransitionUi by preference(AutomixShowTransitionUiKey, true)
     var audioOffloadFailedBuild by preference(AudioOffloadFailedBuildKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)

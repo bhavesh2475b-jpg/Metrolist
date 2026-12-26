@@ -56,8 +56,9 @@ import com.metrolist.shared.automix.AutomixAnalysisReport
 import com.metrolist.shared.automix.AutomixAnalysisStatus
 import com.metrolist.shared.automix.AutomixCueSource
 import com.metrolist.shared.automix.AutomixDrumGridQa
-import com.metrolist.shared.automix.AutomixLiveState
 import com.metrolist.shared.automix.AutomixEngine
+import com.metrolist.shared.automix.AutomixKeyCompatibility
+import com.metrolist.shared.automix.AutomixLiveState
 import com.metrolist.shared.automix.AutomixReportJson
 import com.metrolist.shared.automix.AutomixTempoSource
 import com.metrolist.shared.automix.AutomixTransitionMode
@@ -87,11 +88,21 @@ import com.metrolist.shared.generated.resources.automix_cue_fallback
 import com.metrolist.shared.generated.resources.automix_cue_structural
 import com.metrolist.shared.generated.resources.automix_fallback_drum_drift
 import com.metrolist.shared.generated.resources.automix_fallback_tempo_spread
+import com.metrolist.shared.generated.resources.automix_key_clash
+import com.metrolist.shared.generated.resources.automix_key_energy_shift
+import com.metrolist.shared.generated.resources.automix_key_harmonic
+import com.metrolist.shared.generated.resources.automix_key_off
+import com.metrolist.shared.generated.resources.automix_key_pending
+import com.metrolist.shared.generated.resources.automix_key_perfect
+import com.metrolist.shared.generated.resources.automix_key_relative
+import com.metrolist.shared.generated.resources.automix_key_unknown
 import com.metrolist.shared.generated.resources.automix_label_attacks
 import com.metrolist.shared.generated.resources.automix_label_confidence
 import com.metrolist.shared.generated.resources.automix_label_cue_source
 import com.metrolist.shared.generated.resources.automix_label_cue_sync_vocal
 import com.metrolist.shared.generated.resources.automix_label_incoming
+import com.metrolist.shared.generated.resources.automix_label_key
+import com.metrolist.shared.generated.resources.automix_label_key_match
 import com.metrolist.shared.generated.resources.automix_label_line_gain
 import com.metrolist.shared.generated.resources.automix_label_matched_bpm
 import com.metrolist.shared.generated.resources.automix_label_measured_bpm
@@ -148,6 +159,8 @@ import com.metrolist.shared.generated.resources.automix_reason_club_bass
 import com.metrolist.shared.generated.resources.automix_reason_energetic_rewind
 import com.metrolist.shared.generated.resources.automix_reason_falling_downlifter
 import com.metrolist.shared.generated.resources.automix_reason_filter_sweep
+import com.metrolist.shared.generated.resources.automix_reason_harmonic_key
+import com.metrolist.shared.generated.resources.automix_reason_key_clash
 import com.metrolist.shared.generated.resources.automix_reason_long_harmonic
 import com.metrolist.shared.generated.resources.automix_reason_low_conf_fade
 import com.metrolist.shared.generated.resources.automix_reason_low_rhythm_wash
@@ -423,6 +436,34 @@ fun AutomixAnalysisSheetContent(
                 source = report.incomingTempoSource,
                 confidence = report.incomingBpmConfidence,
             )
+            val keyOffText = stringResource(Res.string.automix_key_off)
+            val keyPendingText = stringResource(Res.string.automix_key_pending)
+            val outKeyText =
+                when {
+                    !report.keyAnalysisEnabled -> keyOffText
+                    report.outgoingKeyName.isBlank() -> keyPendingText
+                    report.outgoingKeyCamelot.isNotBlank() ->
+                        "${report.outgoingKeyName} (${report.outgoingKeyCamelot})"
+                    else -> report.outgoingKeyName
+                }
+            val inKeyText =
+                when {
+                    !report.keyAnalysisEnabled -> keyOffText
+                    report.incomingKeyName.isBlank() -> keyPendingText
+                    report.incomingKeyCamelot.isNotBlank() ->
+                        "${report.incomingKeyName} (${report.incomingKeyCamelot})"
+                    else -> report.incomingKeyName
+                }
+            MetricRow(
+                stringResource(Res.string.automix_label_key),
+                if (!report.keyAnalysisEnabled) keyOffText else "$outKeyText → $inKeyText",
+            )
+            if (report.keyAnalysisEnabled) {
+                MetricRow(
+                    stringResource(Res.string.automix_label_key_match),
+                    keyCompatibilityLabel(report.keyCompatibility),
+                )
+            }
             MetricRow(
                 stringResource(Res.string.automix_label_matched_bpm),
                 if (report.incomingMatchedBpm > 0.0) {
@@ -767,6 +808,8 @@ private fun selectionReasonLabel(reason: String): String =
         "energetic_rewind_wash" -> stringResource(Res.string.automix_reason_energetic_rewind)
         "smooth_natural_fade" -> stringResource(Res.string.automix_reason_smooth_natural)
         "moderate_tempo_phrase" -> stringResource(Res.string.automix_reason_phrase)
+        "harmonic_key_match" -> stringResource(Res.string.automix_reason_harmonic_key)
+        "key_clash_avoid" -> stringResource(Res.string.automix_reason_key_clash)
         "awaiting_analysis" -> stringResource(Res.string.automix_reason_awaiting)
         else -> stringResource(Res.string.automix_reason_manual)
     }
@@ -783,8 +826,20 @@ private fun barsSelectionReasonLabel(reason: String): String =
         "auto_bars_club" -> stringResource(Res.string.automix_bars_reason_club)
         "auto_bars_extended" -> stringResource(Res.string.automix_bars_reason_extended)
         "auto_bars_track_cap" -> stringResource(Res.string.automix_bars_reason_track_cap)
+        "key_clash_avoid" -> stringResource(Res.string.automix_reason_key_clash)
         "awaiting_analysis" -> stringResource(Res.string.automix_reason_awaiting)
         else -> stringResource(Res.string.automix_reason_manual)
+    }
+
+@Composable
+private fun keyCompatibilityLabel(compatibility: AutomixKeyCompatibility): String =
+    when (compatibility) {
+        AutomixKeyCompatibility.PERFECT_MATCH -> stringResource(Res.string.automix_key_perfect)
+        AutomixKeyCompatibility.HARMONIC -> stringResource(Res.string.automix_key_harmonic)
+        AutomixKeyCompatibility.RELATIVE_MATCH -> stringResource(Res.string.automix_key_relative)
+        AutomixKeyCompatibility.ENERGY_SHIFT -> stringResource(Res.string.automix_key_energy_shift)
+        AutomixKeyCompatibility.CLASH -> stringResource(Res.string.automix_key_clash)
+        AutomixKeyCompatibility.UNKNOWN -> stringResource(Res.string.automix_key_unknown)
     }
 
 @Composable

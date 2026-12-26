@@ -477,6 +477,16 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 }
                 group("automix_dsp", stringResource(Res.string.automix_section_analysis)) {
                     switch(
+                        id = "automixKeyAnalysis",
+                        title = stringResource(Res.string.automix_key_analysis),
+                        description = stringResource(Res.string.automix_key_analysis_desc),
+                        checked = settings.automixKeyAnalysis,
+                        enabled = settings.automixEnabled,
+                    ) {
+                        settings.automixKeyAnalysis = it
+                        host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                    }
+                    switch(
                         id = "automixVocalAware",
                         title = stringResource(Res.string.automix_vocal_aware),
                         description = stringResource(Res.string.automix_vocal_aware_desc),

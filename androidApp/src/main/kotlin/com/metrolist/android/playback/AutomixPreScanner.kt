@@ -33,7 +33,9 @@ import com.metrolist.shared.automix.AutomixAnalysisStore
 import com.metrolist.shared.automix.AutomixBandProcessor
 import com.metrolist.shared.automix.AutomixEngine
 import com.metrolist.shared.automix.AutomixEnvelopeCollector
+import com.metrolist.shared.automix.AutomixKeyCollector
 import com.metrolist.shared.automix.AutomixTempoSource
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
@@ -60,10 +62,10 @@ internal class AutomixPreScanner(
 ) {
     companion object {
         private const val TAG = "AutomixPreScanner"
-        private const val PRE_SCAN_WINDOW_SECONDS = 35.0
-        private const val PRE_SCAN_OFFSET_FRACTION = 0.25
-        private const val PRE_SCAN_MIN_DURATION_FOR_OFFSET_SECONDS = 60.0
-        private const val PRE_SCAN_TIMEOUT_MS = 20_000L
+        private const val PRE_SCAN_WINDOW_SECONDS = 45.0
+        private const val PRE_SCAN_OFFSET_FRACTION = 0.28
+        private const val PRE_SCAN_MIN_DURATION_FOR_OFFSET_SECONDS = 80.0
+        private const val PRE_SCAN_TIMEOUT_MS = 22_000L
         private const val PRE_SCAN_FRAME_SECONDS = 0.01
         private const val MIN_VALID_SECONDS = 4.0
     }
@@ -81,17 +83,26 @@ internal class AutomixPreScanner(
         durationSeconds: Double,
     ): Boolean {
         if (songId.isBlank()) return false
-        if (AutomixAnalysisStore.hasPreScannedTempo(songId)) return true
+        val analyzeKey = Settings.shared.automixKeyAnalysis
+        if (isAlreadyPreScanned(songId, analyzeKey)) return true
         return scanMutex.withLock {
-            if (AutomixAnalysisStore.hasPreScannedTempo(songId)) return@withLock true
-            runScan(songId, resource, durationSeconds)
+            if (isAlreadyPreScanned(songId, analyzeKey)) return@withLock true
+            runScan(songId, resource, durationSeconds, analyzeKey)
         }
     }
+
+    private fun isAlreadyPreScanned(
+        songId: String,
+        analyzeKey: Boolean,
+    ): Boolean =
+        AutomixAnalysisStore.hasPreScannedTempo(songId) &&
+            (!analyzeKey || AutomixAnalysisStore.hasPreScannedKey(songId))
 
     private suspend fun runScan(
         songId: String,
         resource: PlaybackResource,
         durationSeconds: Double,
+        analyzeKey: Boolean,
     ): Boolean {
         val resolvedDuration =
             durationSeconds.takeIf { it > 1.0 }
@@ -103,7 +114,7 @@ internal class AutomixPreScanner(
             } else {
                 0L
             }
-        val capture = SilentEnvelopeCapture(songId)
+        val capture = SilentEnvelopeCapture(songId, analyzeKey)
         val completed = CompletableDeferred<Boolean>()
         val outputProvider =
             SilentCaptureAudioOutputProvider(
@@ -238,24 +249,36 @@ internal class AutomixPreScanner(
                 AutomixEngine.estimateTrackTempo(profile)
             } ?: return false
         AutomixAnalysisStore.saveCachedTempo(songId, tempo)
+        val keyEstimate =
+            if (analyzeKey) {
+                withContext(Dispatchers.Default) {
+                    capture.buildKeyEstimate()
+                }?.also { AutomixAnalysisStore.saveCachedKey(songId, it) }
+            } else {
+                null
+            }
         Timber.tag(TAG).d(
-            "Pre-scanned %s: %.1f BPM (conf=%.2f, %.1fs)",
+            "Pre-scanned %s: %.1f BPM (conf=%.2f, %.1fs), key=%s (%s)",
             songId,
             tempo.bpm,
             tempo.confidence,
             capturedSeconds,
+            keyEstimate?.camelotCode ?: "off",
+            keyEstimate?.keyName ?: "n/a",
         )
         return true
     }
 
     private class SilentEnvelopeCapture(
         private val songId: String,
+        private val analyzeKey: Boolean,
     ) {
         private val lock = Any()
         private var sampleRate = 0
         private var channels = 0
         private var bandProcessor: AutomixBandProcessor? = null
         private var collector: AutomixEnvelopeCollector? = null
+        private var keyCollector: AutomixKeyCollector? = null
         private var samples = ShortArray(0)
         private var writtenFrames = 0L
 
@@ -275,6 +298,15 @@ internal class AutomixPreScanner(
                             songId = songId,
                             sampleRate = sr,
                             hopLength = bp.hopFrames,
+                            source = AutomixTempoSource.PRE_SCANNED,
+                        )
+                }
+                if (analyzeKey && keyCollector == null) {
+                    keyCollector =
+                        AutomixKeyCollector(
+                            songId = songId,
+                            sampleRate = sr,
+                            channels = ch,
                             source = AutomixTempoSource.PRE_SCANNED,
                         )
                 }
@@ -305,6 +337,7 @@ internal class AutomixPreScanner(
                 buffer.position(buffer.position() + sampleCount * 2)
 
                 bp.analyzePcm16(samples, sampleCount, col)
+                keyCollector?.consumePcm16(samples, sampleCount)
                 writtenFrames += sampleCount / expectedChannels.coerceAtLeast(1)
                 val targetFrames = (expectedSampleRate * PRE_SCAN_WINDOW_SECONDS).toLong()
                 val reached = writtenFrames >= targetFrames || col.isFull
@@ -315,6 +348,11 @@ internal class AutomixPreScanner(
         fun snapshot(durationSeconds: Double) =
             synchronized(lock) {
                 collector?.snapshot(durationSeconds)
+            }
+
+        fun buildKeyEstimate() =
+            synchronized(lock) {
+                keyCollector?.buildEstimate()
             }
     }
 

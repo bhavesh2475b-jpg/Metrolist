@@ -194,8 +194,17 @@ fun AutomixTransitionOverlay(
                         } else {
                             stringResource(Res.string.automix_bpm_pending)
                         }
+                    val keySuffix =
+                        if (report.keyAnalysisEnabled &&
+                            report.outgoingKeyCamelot.isNotBlank() &&
+                            report.incomingKeyCamelot.isNotBlank()
+                        ) {
+                            " · ${report.outgoingKeyCamelot} → ${report.incomingKeyCamelot}"
+                        } else {
+                            ""
+                        }
                     Text(
-                        text = "$outBpmText → $inBpmText",
+                        text = "$outBpmText → $inBpmText$keySuffix",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

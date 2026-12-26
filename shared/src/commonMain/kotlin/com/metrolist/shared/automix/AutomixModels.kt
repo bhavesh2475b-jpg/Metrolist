@@ -74,6 +74,25 @@ data class AutomixCachedTempo(
     val source: AutomixTempoSource = AutomixTempoSource.LIVE_CAPTURE,
 )
 
+enum class AutomixKeyCompatibility {
+    PERFECT_MATCH,
+    HARMONIC,
+    RELATIVE_MATCH,
+    ENERGY_SHIFT,
+    CLASH,
+    UNKNOWN,
+}
+
+data class AutomixCachedKey(
+    val keyName: String,
+    val camelotCode: String,
+    val camelotNumber: Int,
+    val isMinor: Boolean,
+    val confidence: Double,
+    val analyzedFrames: Int,
+    val source: AutomixTempoSource = AutomixTempoSource.PRE_SCANNED,
+)
+
 data class AutomixBeatAnalysis(
     val tempoBpm: Double,
     val tempoCandidates: List<AutomixTempoCandidate>,
@@ -217,6 +236,14 @@ data class AutomixAnalysisReport(
     val incomingBpmConfidence: Double = 0.0,
     val outgoingTempoSource: AutomixTempoSource = AutomixTempoSource.PENDING,
     val incomingTempoSource: AutomixTempoSource = AutomixTempoSource.PENDING,
+    val keyAnalysisEnabled: Boolean = true,
+    val outgoingKeyName: String = "",
+    val outgoingKeyCamelot: String = "",
+    val outgoingKeyConfidence: Double = 0.0,
+    val incomingKeyName: String = "",
+    val incomingKeyCamelot: String = "",
+    val incomingKeyConfidence: Double = 0.0,
+    val keyCompatibility: AutomixKeyCompatibility = AutomixKeyCompatibility.UNKNOWN,
     val incomingMatchedBpm: Double,
     val incomingTimeStretchRate: Double,
     val outgoingCueCandidateSeconds: Double,
