@@ -352,6 +352,119 @@ class SpotifyImportTest {
             }
         }
 
+    @Test
+    fun `api token 400 retries with server time and surfaces error message on repeated failure`() =
+        runBlocking {
+            val tokenPaths = mutableListOf<String>()
+            val serverTimeMs = 1_600_000_000_000L
+            val client =
+                SpotifyClient.create(
+                    SpotifyConfig(
+                        engine =
+                            MockEngine { request ->
+                                when (request.url.host) {
+                                    "open.spotify.com" -> {
+                                        when (request.url.encodedPath) {
+                                            "/api/server-time" -> {
+                                                respond(
+                                                    """{"serverTime":${serverTimeMs / 1000L}}""",
+                                                    HttpStatusCode.OK,
+                                                    headersOf(HttpHeaders.ContentType, "application/json"),
+                                                )
+                                            }
+
+                                            "/api/token" -> {
+                                                tokenPaths += request.url.encodedQuery
+                                                if (tokenPaths.size == 1) {
+                                                    respond(
+                                                        """{"error":{"code":400,"message":"Unauthorized request"}}""",
+                                                        HttpStatusCode.BadRequest,
+                                                        headersOf(
+                                                            HttpHeaders.ContentType to listOf("application/json"),
+                                                            HttpHeaders.Date to listOf("Sat, 26 Dec 2026 19:16:15 GMT"),
+                                                        ),
+                                                    )
+                                                } else {
+                                                    respond(
+                                                        """{"accessToken":"recovered-token","accessTokenExpirationTimestampMs":9223372036854775807,"isAnonymous":false}""",
+                                                        HttpStatusCode.OK,
+                                                        headersOf(HttpHeaders.ContentType, "application/json"),
+                                                    )
+                                                }
+                                            }
+
+                                            else -> {
+                                                error("Unexpected path ${request.url.encodedPath}")
+                                            }
+                                        }
+                                    }
+
+                                    "clienttoken.spotify.com" -> {
+                                        respond(
+                                            """{"granted_token":{"token":"client-token"}}""",
+                                            headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                                        )
+                                    }
+
+                                    else -> {
+                                        error("Unexpected host ${request.url.host}")
+                                    }
+                                }
+                            },
+                        logLevel = LogLevel.NONE,
+                    ),
+                )
+            try {
+                val session = client.loginWithSession("cookie-test")
+                assertEquals("recovered-token", session.accessToken)
+                assertEquals(2, tokenPaths.size)
+                assertTrue(tokenPaths[1].contains("totpServer=") && tokenPaths[0] != tokenPaths[1])
+            } finally {
+                client.close()
+            }
+        }
+
+    @Test
+    fun `api token repeated 400 surfaces spotify error message`() =
+        runBlocking {
+            val client =
+                SpotifyClient.create(
+                    SpotifyConfig(
+                        engine =
+                            MockEngine { request ->
+                                when (request.url.encodedPath) {
+                                    "/api/server-time" -> {
+                                        respond(
+                                            """{"serverTime":1798312575}""",
+                                            HttpStatusCode.OK,
+                                            headersOf(HttpHeaders.ContentType, "application/json"),
+                                        )
+                                    }
+
+                                    "/api/token" -> {
+                                        respond(
+                                            """{"error":{"code":400,"message":"Unauthorized request"}}""",
+                                            HttpStatusCode.BadRequest,
+                                            headersOf(HttpHeaders.ContentType, "application/json"),
+                                        )
+                                    }
+
+                                    else -> {
+                                        error("Unexpected path ${request.url.encodedPath}")
+                                    }
+                                }
+                            },
+                        logLevel = LogLevel.NONE,
+                    ),
+                )
+            try {
+                val error = assertFailsWith<Exception> { client.loginWithSession("cookie-test") }
+                assertEquals("/api/token failed: HTTP 400 (Unauthorized request)", error.message)
+            } finally {
+                client.close()
+            }
+        }
+
     private fun spotifyClient(
         tokenCount: AtomicInteger = AtomicInteger(),
         tokenStatus: HttpStatusCode = HttpStatusCode.OK,
