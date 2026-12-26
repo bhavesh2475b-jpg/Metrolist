@@ -197,12 +197,16 @@ enum class PlayerType {
     MODERN,
     VINTAGE,
     CLASSIC,
+    // Last, since portable settings store the ordinal.
+    MORNYE,
 }
 
 enum class MiniPlayerType {
     MODERN,
     VINTAGE,
     EXPRESSIVE,
+    // Last, since portable settings store the ordinal.
+    MORNYE,
 }
 
 enum class DensityScale(

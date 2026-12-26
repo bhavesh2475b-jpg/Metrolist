@@ -300,6 +300,7 @@ import com.metrolist.shared.playlistimport.PlaylistImportProgressCard
 import com.metrolist.shared.playlistimport.PlaylistImportStatusManager
 import com.metrolist.shared.remoteapi.RemoteApiHost
 import com.metrolist.shared.scrobble.ScrobbleSessions
+import com.metrolist.shared.settings.AppThemeStyle
 import com.metrolist.shared.settings.MiniPlayerType
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
@@ -839,9 +840,10 @@ fun MetrolistApp(
         val usesDirectionalNavigation = isAndroidTv || isAutomotive
         val navigationSuiteType = adaptiveLayout.navigationSuiteType
         val useNavigationRail = !navigationSuiteType.isNavigationBar
+        val isLiquidGlass = Settings.shared.appThemeStyle == AppThemeStyle.LIQUID_GLASS
         // Hiding navigation must not move the retained lookahead tree between scaffolds.
         val useFloatingNavBar =
-            Settings.shared.floatingNavBar && !useDesktopUi && !usesDirectionalNavigation &&
+            (Settings.shared.floatingNavBar || isLiquidGlass) && !useDesktopUi && !usesDirectionalNavigation &&
                 navigationSuiteType.isNavigationBar
         val isImeVisible = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
         val shouldHideMiniPlayerForIme = adaptiveLayout.heightBreakpoint == AdaptiveHeightBreakpoint.COMPACT && isImeVisible
@@ -900,8 +902,13 @@ fun MetrolistApp(
         val hasBottomNavigation = navigationSuiteType.isNavigationBar
         val isExpressiveMiniPlayer = Settings.shared.miniPlayerType == MiniPlayerType.EXPRESSIVE && !useDesktopMiniPlayer
         val isModernMiniPlayer = Settings.shared.miniPlayerType == MiniPlayerType.MODERN && !useDesktopMiniPlayer
+        val isMornyeMiniPlayer =
+            (Settings.shared.miniPlayerType == MiniPlayerType.MORNYE ||
+                (isLiquidGlass && Settings.shared.liquidGlassPlayer)) &&
+                !useDesktopMiniPlayer && !isExpressiveMiniPlayer
         val miniPlayerBottomSpacing =
             when {
+                isMornyeMiniPlayer -> ModernMiniPlayerBottomSpacing
                 isExpressiveMiniPlayer -> ModernMiniPlayerBottomSpacing
                 isModernMiniPlayer -> ModernMiniPlayerBottomSpacing
                 else -> 0.dp
@@ -919,6 +926,8 @@ fun MetrolistApp(
                 DesktopMiniPlayerHeight
             } else if (isExpressiveMiniPlayer) {
                 ExpressiveMiniPlayerHeight
+            } else if (isMornyeMiniPlayer) {
+                64.dp
             } else if (isModernMiniPlayer) {
                 modernMiniPlayerHeight(LocalDensity.current)
             } else {

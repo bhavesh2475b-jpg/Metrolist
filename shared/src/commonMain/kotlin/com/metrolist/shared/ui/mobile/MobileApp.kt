@@ -197,6 +197,7 @@ import com.metrolist.shared.playlist.updateStoredPlaylist
 import com.metrolist.shared.playlistimport.PlaylistImportProgressCard
 import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.scrobble.ScrobbleSessions
+import com.metrolist.shared.settings.AppThemeStyle
 import com.metrolist.shared.settings.MiniPlayerType
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
@@ -869,12 +870,16 @@ fun MobileApp(
 
     var miniPlayerBounds by remember { mutableStateOf<Rect?>(null) }
     var floatingNavBarHeight by remember { mutableStateOf(0.dp) }
-    val useFloatingNavBar = Settings.shared.floatingNavBar && adaptiveLayout.navigationSuiteType.isNavigationBar
+    val isLiquidGlass = Settings.shared.appThemeStyle == AppThemeStyle.LIQUID_GLASS
+    val useFloatingNavBar =
+        (Settings.shared.floatingNavBar || isLiquidGlass) && adaptiveLayout.navigationSuiteType.isNavigationBar
     val floatingContentInset = if (useFloatingNavBar && routeStack.isEmpty()) floatingNavBarHeight else 0.dp
     val miniPlayerHeight =
-        when (Settings.shared.miniPlayerType) {
-            MiniPlayerType.MODERN -> modernMiniPlayerHeight(LocalDensity.current)
-            MiniPlayerType.EXPRESSIVE -> ExpressiveMiniPlayerHeight
+        when {
+            Settings.shared.miniPlayerType == MiniPlayerType.EXPRESSIVE -> ExpressiveMiniPlayerHeight
+            Settings.shared.miniPlayerType == MiniPlayerType.MORNYE ||
+                (isLiquidGlass && Settings.shared.liquidGlassPlayer) -> 64.dp
+            Settings.shared.miniPlayerType == MiniPlayerType.MODERN -> modernMiniPlayerHeight(LocalDensity.current)
             else -> MiniPlayerHeight
         }
     var playerSheetSettled by remember { mutableStateOf(false) }
@@ -1068,7 +1073,9 @@ fun MobileApp(
                         } else {
                             val isFloatingMiniPlayer =
                                 Settings.shared.miniPlayerType == MiniPlayerType.MODERN ||
-                                    Settings.shared.miniPlayerType == MiniPlayerType.EXPRESSIVE
+                                    Settings.shared.miniPlayerType == MiniPlayerType.EXPRESSIVE ||
+                                    Settings.shared.miniPlayerType == MiniPlayerType.MORNYE ||
+                                    (isLiquidGlass && Settings.shared.liquidGlassPlayer)
                             Box(
                                 Modifier
                                     .fillMaxWidth()

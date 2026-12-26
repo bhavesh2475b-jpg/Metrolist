@@ -6310,4 +6310,6 @@
     <string name="liquid_glass_pure_black_desc">Use true OLED black backgrounds in dark mode while keeping glass accents</string>
     <string name="liquid_glass_lyrics_blur">Lyrics blur intensity</string>
     <string name="liquid_glass_preview_label">Liquid Glass</string>
+    <string name="player_type_mornye">Liquid Glass (Mornye)</string>
+    <string name="mini_player_type_mornye">Liquid Glass (Mornye)</string>
 </resources>

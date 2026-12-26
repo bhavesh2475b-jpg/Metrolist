@@ -780,6 +780,7 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                 SettingsChoice(PlayerType.MODERN.name, stringResource(Res.string.player_type_modern)),
                 SettingsChoice(PlayerType.VINTAGE.name, stringResource(Res.string.player_type_vintage)),
                 SettingsChoice(PlayerType.CLASSIC.name, stringResource(Res.string.player_type_classic)),
+                SettingsChoice(PlayerType.MORNYE.name, stringResource(Res.string.player_type_mornye)),
             )
         val selectedPlayerType = settings.playerType
         val playerBackgroundChoices =
@@ -1080,6 +1081,7 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                 SettingsChoice(MiniPlayerType.EXPRESSIVE.name, stringResource(Res.string.player_type_expressive)),
                 SettingsChoice(MiniPlayerType.MODERN.name, stringResource(Res.string.player_type_modern)),
                 SettingsChoice(MiniPlayerType.VINTAGE.name, stringResource(Res.string.player_type_vintage)),
+                SettingsChoice(MiniPlayerType.MORNYE.name, stringResource(Res.string.mini_player_type_mornye)),
             )
         val miniPlayerBackgroundChoices =
             listOf(

@@ -1877,7 +1877,7 @@ fun PlayerScreen(
                     if (isPlayerContentVisible && !isFullscreen) {
                         val liquidGlassConfig = LocalLiquidGlassConfig.current
                         Box(Modifier.fillMaxSize()) {
-                            if (liquidGlassConfig.isPlayerGlassActive && !showVideoSurface) {
+                            if ((liquidGlassConfig.isPlayerGlassActive || playerType == PlayerType.MORNYE) && !showVideoSurface) {
                                 MornyeGlassPlayerBackground(
                                     sourceColor = gradientColors.firstOrNull() ?: MaterialTheme.colorScheme.primary,
                                     thumbnailUrl = currentSong?.displayThumbnail,
@@ -3214,16 +3214,29 @@ fun PlayerScreen(
                                 ) {
                                     Column {
                                         Spacer(modifier = Modifier.height(12.dp))
-                                        PlayerProgressSlider(
-                                            viewModel = viewModel,
-                                            duration = duration,
-                                            isPlaying = isPlaying,
-                                            textBackgroundColor = textBackgroundColor,
-                                            canSeek = !isListenTogetherGuest,
-                                            isCasting = castState.isConnected,
-                                            songId = currentSong?.id,
-                                            isLive = uiState.isLive || playbackResource?.isLive == true,
-                                        )
+                                        if (playerType == PlayerType.MORNYE) {
+                                            MornyeProgressSeekBar(
+                                                viewModel = viewModel,
+                                                duration = duration,
+                                                isPlaying = isPlaying,
+                                                contentColor = textBackgroundColor,
+                                                canSeek = !isListenTogetherGuest,
+                                                isCasting = castState.isConnected,
+                                                songId = currentSong?.id,
+                                                isLive = uiState.isLive || playbackResource?.isLive == true,
+                                            )
+                                        } else {
+                                            PlayerProgressSlider(
+                                                viewModel = viewModel,
+                                                duration = duration,
+                                                isPlaying = isPlaying,
+                                                textBackgroundColor = textBackgroundColor,
+                                                canSeek = !isListenTogetherGuest,
+                                                isCasting = castState.isConnected,
+                                                songId = currentSong?.id,
+                                                isLive = uiState.isLive || playbackResource?.isLive == true,
+                                            )
+                                        }
                                     }
                                 }
 
@@ -3389,6 +3402,34 @@ fun PlayerScreen(
                                                         playPauseFocusRequester = playPauseFocusRequester,
                                                     )
                                                 }
+
+                                                PlayerType.MORNYE -> {
+                                                    MornyePrimaryControls(
+                                                        isPlaying = isPlaying,
+                                                        isLoading = isPlayerLoading && contentActive,
+                                                        showLoadingIndicator = !hasVisibleVideoTransitionIndicator,
+                                                        contentColor = textBackgroundColor,
+                                                        playPauseFocusRequester = playPauseFocusRequester,
+                                                        onSkipPrevious = {
+                                                            Logger.d("Haptics", "Trigger PlayerScreen previous click")
+                                                            hapticManager.perform(HapticEvent.PRESS)
+                                                            viewModel.previous()
+                                                        },
+                                                        onTogglePlay = {
+                                                            Logger.d(
+                                                                "Haptics",
+                                                                "Trigger PlayerScreen play pause click isPlaying=$isPlaying",
+                                                            )
+                                                            viewModel.togglePlayPause()
+                                                        },
+                                                        onSkipNext = {
+                                                            Logger.d("Haptics", "Trigger PlayerScreen next click")
+                                                            hapticManager.perform(HapticEvent.PRESS)
+                                                            viewModel.next()
+                                                        },
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -3501,6 +3542,23 @@ fun PlayerScreen(
                                                 iconColor = playerAccentContentColor(),
                                                 labelColor = playerControlContentColor(),
                                                 modifier = Modifier.padding(bottom = navigationBarBottomPadding),
+                                            )
+                                        } else if (playerType == PlayerType.MORNYE) {
+                                            MornyeBottomBar(
+                                                isLyricsVisible = uiState.isLyricsVisible,
+                                                onToggleLyrics = {
+                                                    viewModel.setLyricsVisible(!uiState.isLyricsVisible)
+                                                },
+                                                isShuffleOn = isShuffleOn,
+                                                onToggleShuffle = viewModel::toggleShuffle.takeUnless { isListenTogetherGuest },
+                                                repeatMode = repeatMode,
+                                                onToggleRepeat = viewModel::toggleRepeat,
+                                                sleepTimerState = sleepTimerState,
+                                                onShowSleepTimer = { showSleepTimerDialog = true },
+                                                onOpenQueue = ::openQueueSheet,
+                                                onShowPlayerMenu = { showPlayerMenu = true },
+                                                contentColor = textBackgroundColor,
+                                                navigationBarBottomPadding = navigationBarBottomPadding,
                                             )
                                         } else {
                                             PlayerBottomControls(

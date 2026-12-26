@@ -20,4 +20,7 @@ actual fun Modifier.liquidGlassBackdropEffect(
     bodyShade: Float,
     fullMotion: Boolean,
     chromaticAberration: Float,
+    cornerRadius: Dp,
+    refractionDepth: Float,
+    rimIntensity: Float,
 ): Modifier = this.blur(blurRadius, BlurredEdgeTreatment.Rectangle)

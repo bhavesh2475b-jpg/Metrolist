@@ -132,6 +132,7 @@ import com.metrolist.shared.ui.components.lyrics.words.LyricsAnimationStyle
 import com.metrolist.shared.ui.components.lyrics.words.withLyricsMotion
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.ui.utils.artworkVerticalProgressiveBlur
 import com.metrolist.shared.ui.utils.fadingEdge
@@ -723,11 +724,15 @@ fun LyricsView(
             (topBlurEndPx / viewportHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.5f)
         val targetBlurBottomStartFraction =
             (bottomBlurStartPx / viewportHeightPx.coerceAtLeast(1f)).coerceIn(0.5f, 1f)
+        val liquidGlassConfig = LocalLiquidGlassConfig.current
+        val liquidGlassLyricsBlurFactor =
+            if (liquidGlassConfig.enabled) liquidGlassConfig.lyricsBlur.coerceIn(0f, 1.5f) else 1f
         val progressiveBlurEnabled =
             supportsNativeBlur() &&
                 isVisible &&
                 lyrics.isNotEmpty() &&
-                Settings.shared.lyricsProgressiveBlur &&
+                ((liquidGlassConfig.enabled && liquidGlassLyricsBlurFactor > 0.05f) ||
+                    (!liquidGlassConfig.enabled && Settings.shared.lyricsProgressiveBlur)) &&
                 isAutoScrollEnabled &&
                 !isManualScrolling.value &&
                 !isSelectionMode
@@ -1211,7 +1216,7 @@ fun LyricsView(
                                     topEndFraction = blurTopEndFraction,
                                     bottomStartFraction = blurBottomStartFraction,
                                     bottomEndFraction = { 1f },
-                                    maxRadius = LYRICS_PROGRESSIVE_BLUR_MAX_DP.dp,
+                                    maxRadius = (LYRICS_PROGRESSIVE_BLUR_MAX_DP * liquidGlassLyricsBlurFactor).dp,
                                     enabled = progressiveBlurEnabled,
                                 ),
                     ) {

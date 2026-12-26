@@ -171,12 +171,30 @@ fun MiniPlayer(
         )
         return
     }
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    if (Settings.shared.miniPlayerType == MiniPlayerType.MORNYE || liquidGlassConfig.isPlayerGlassActive) {
+        MornyeLiquidGlassMiniPlayer(
+            song = song,
+            isPlaying = isPlaying,
+            isLoading = isLoading,
+            progress = { if (durationMs > 0L) (positionMs().toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
+            canSkipNext = canSkipNext,
+            canSkipPrevious = canSkipPrevious,
+            playbackEnabled = playbackEnabled,
+            marqueeModifier = marqueeModifier,
+            onTogglePlay = onTogglePlay,
+            onSkipNext = onSkipNext,
+            onSkipPrevious = onSkipPrevious,
+            onExpand = onExpand,
+            modifier = modifier,
+        )
+        return
+    }
     val isModern = Settings.shared.miniPlayerType == MiniPlayerType.MODERN
     val isVideoSong = song.isVideoSong
     val cornerRadius = if (isModern) modernMiniPlayerHeight(LocalDensity.current) / 2 else 16.dp
 
-    val liquidGlassConfig = LocalLiquidGlassConfig.current
-    val useLiquidGlass = liquidGlassConfig.enabled && liquidGlassConfig.playerEnabled
+    val useLiquidGlass = false
     val glassDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val bgStyle = Settings.shared.miniPlayerBackgroundStyle
     val useSolidBlack = !useLiquidGlass && bgStyle == "SOLID_BLACK"

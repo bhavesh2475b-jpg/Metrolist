@@ -177,10 +177,13 @@ internal fun LiquidGlassSettingsPreview(
                             .liquidGlassBackdropEffect(
                                 blurRadius = config.blurRadiusDp,
                                 tint = tint,
-                                saturation = if (darkTheme) 1.25f else 1.1f,
+                                saturation = if (darkTheme) 1.28f else 1.12f,
                                 bodyShade = config.bodyShade(darkTheme),
                                 fullMotion = config.fullLiquidGlass,
-                                chromaticAberration = if (config.fullLiquidGlass) 1.0f else 0f,
+                                chromaticAberration = if (config.fullLiquidGlass) 0.35f else 0.08f,
+                                cornerRadius = 22.dp,
+                                refractionDepth = config.restingRefractionDepth,
+                                rimIntensity = if (config.outlines) 1f else 0f,
                             ).background(backdropBrush),
                 )
                 Box(

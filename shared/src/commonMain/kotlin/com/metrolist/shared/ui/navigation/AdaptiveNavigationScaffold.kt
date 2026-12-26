@@ -91,6 +91,10 @@ import com.metrolist.shared.generated.resources.drag_to_reorder_x
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassBackdropSource
+import com.metrolist.shared.ui.theme.rememberLiquidGlassBackdropHost
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import org.jetbrains.compose.resources.stringResource
 import sh.calvin.reorderable.ReorderableItem
@@ -380,33 +384,49 @@ fun <T> AdaptiveNavigationScaffold(
                 )
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
+                val liquidGlassConfig = LocalLiquidGlassConfig.current
+                val backdropHost = rememberLiquidGlassBackdropHost()
+                val recordBackdrop = liquidGlassConfig.enabled && floatingBar
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .then(if (desktopRail) Modifier.background(MaterialTheme.colorScheme.surfaceContainer) else Modifier),
                 ) {
-                    Box(Modifier.fillMaxSize().then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier)) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier)
+                            .liquidGlassBackdropSource(backdropHost, enabled = recordBackdrop),
+                    ) {
                         // Custom navigation layouts use the same content color as a Material surface.
-                        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
+                        CompositionLocalProvider(
+                            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                            LocalLiquidGlassBackdropHost provides if (recordBackdrop) backdropHost else null,
+                            content = content,
+                        )
                     }
                     if (floatingBar) {
                         // Report zero height while the bar is hidden.
-                        Box(
-                            modifier =
-                                Modifier.align(Alignment.BottomCenter).onSizeChanged { size ->
-                                    onFloatingNavigationOccupiedHeightChanged(with(density) { size.height.toDp() })
-                                },
+                        CompositionLocalProvider(
+                            LocalLiquidGlassBackdropHost provides if (recordBackdrop) backdropHost else null,
                         ) {
-                            FloatingNavigation(
-                                items = visibleItems,
-                                selectedKey = selectedKey,
-                                onSelect = onSelect,
-                                navigationVisible = navigationVisible,
-                                separateKey = floatingSeparateKey,
-                                itemModifier = itemModifier,
-                                onBarHeightChanged = onFloatingNavigationHeightChanged,
-                            )
+                            Box(
+                                modifier =
+                                    Modifier.align(Alignment.BottomCenter).onSizeChanged { size ->
+                                        onFloatingNavigationOccupiedHeightChanged(with(density) { size.height.toDp() })
+                                    },
+                            ) {
+                                FloatingNavigation(
+                                    items = visibleItems,
+                                    selectedKey = selectedKey,
+                                    onSelect = onSelect,
+                                    navigationVisible = navigationVisible,
+                                    separateKey = floatingSeparateKey,
+                                    itemModifier = itemModifier,
+                                    onBarHeightChanged = onFloatingNavigationHeightChanged,
+                                )
+                            }
                         }
                     }
                 }
