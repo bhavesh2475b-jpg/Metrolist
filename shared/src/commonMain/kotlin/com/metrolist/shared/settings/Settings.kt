@@ -189,6 +189,16 @@ import com.metrolist.shared.constants.LyricsShowOriginalLyricsKey
 import com.metrolist.shared.constants.LyricsSimpMusicEnabledKey
 import com.metrolist.shared.constants.LyricsYoutubeCaptionsEnabledKey
 import com.metrolist.shared.constants.LyricsYoutubeMusicEnabledKey
+import com.metrolist.shared.constants.SpicyLyricsBlurInactiveKey
+import com.metrolist.shared.constants.SpicyLyricsDuetPaddingKey
+import com.metrolist.shared.constants.SpicyLyricsDynamicGlowBgKey
+import com.metrolist.shared.constants.SpicyLyricsEnabledKey
+import com.metrolist.shared.constants.SpicyLyricsFadePastLinesKey
+import com.metrolist.shared.constants.SpicyLyricsGlowIntensityKey
+import com.metrolist.shared.constants.SpicyLyricsInactiveScaleKey
+import com.metrolist.shared.constants.SpicyLyricsPreviousStyleKey
+import com.metrolist.shared.constants.SpicyLyricsSizeScaleKey
+import com.metrolist.shared.constants.SpicyLyricsStyleKey
 import com.metrolist.shared.constants.MatugenThemeKey
 import com.metrolist.shared.constants.MetroEasterEggUnlockedKey
 import com.metrolist.shared.constants.MinimumSongDurationSecondsKey
@@ -642,6 +652,36 @@ class Settings(
     var activeLyricsAboveArtwork by preference(ActiveLyricsAboveArtworkKey, false)
     var lyricsActiveByRealTiming by preference(LyricsActiveByRealTimingKey, false)
     var lyricsProgressiveBlur by preference(LyricsProgressiveBlurKey, false)
+    var spicyLyricsEnabled by preference(SpicyLyricsEnabledKey, false)
+    var spicyLyricsPreviousStyle by preference(SpicyLyricsPreviousStyleKey, "Apple")
+    var spicyLyricsStyle by preference(SpicyLyricsStyleKey, "SPRING")
+    var spicyLyricsSizeScale by preference(SpicyLyricsSizeScaleKey, 1.0f)
+    var spicyLyricsFadePastLines by preference(SpicyLyricsFadePastLinesKey, false)
+    var spicyLyricsGlowIntensity by preference(SpicyLyricsGlowIntensityKey, 1.0f)
+    var spicyLyricsInactiveScale by preference(SpicyLyricsInactiveScaleKey, 0.95f)
+    var spicyLyricsBlurInactive by preference(SpicyLyricsBlurInactiveKey, true)
+    var spicyLyricsDuetPadding by preference(SpicyLyricsDuetPaddingKey, true)
+    var spicyLyricsDynamicGlowBg by preference(SpicyLyricsDynamicGlowBgKey, true)
+
+    fun applySpicyLyricsEnabled(enabled: Boolean) {
+        if (enabled) {
+            if (!lyricsAnimationStyle.equals("Spicy", ignoreCase = true)) {
+                spicyLyricsPreviousStyle = lyricsAnimationStyle
+            }
+            spicyLyricsEnabled = true
+            lyricsAnimationStyle = "Spicy"
+        } else {
+            spicyLyricsEnabled = false
+            if (lyricsAnimationStyle.equals("Spicy", ignoreCase = true)) {
+                lyricsAnimationStyle =
+                    spicyLyricsPreviousStyle.takeUnless { it.equals("Spicy", ignoreCase = true) } ?: "Apple"
+            }
+        }
+    }
+
+    fun toggleSpicyLyrics() {
+        applySpicyLyricsEnabled(!(spicyLyricsEnabled || lyricsAnimationStyle.equals("Spicy", ignoreCase = true)))
+    }
 
     var lyricsTextPosition by preference("CENTER")
     var activeLyricsTextPosition by preference(ActiveLyricsTextPositionKey, "CENTER")

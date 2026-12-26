@@ -22,6 +22,7 @@ enum class LyricsAnimationStyle(
 ) {
     APPLE("Apple", "Apple"),
     BRACCATO("Braccato", "Braccato"),
+    SPICY("Spicy", "Spicy"),
     EXPRESSIVE("Expressive", "Expressive"),
     SIMPLE("Simple", "Simple"),
     NONE("None", "None"),
@@ -33,6 +34,7 @@ enum class LyricsAnimationStyle(
             return when (value.uppercase()) {
                 "APPLE" -> APPLE
                 "BRACCATO" -> BRACCATO
+                "SPICY", "SPICY_SPRING", "SPICY_BLOOM" -> SPICY
                 "EXPRESSIVE", "GLOW", "SLIDE" -> EXPRESSIVE
                 "SIMPLE", "FADE", "KARAOKE" -> SIMPLE
                 "NONE" -> NONE
@@ -114,6 +116,26 @@ fun WordLevelLyrics(
                 romanizedText = romanizedText,
                 showSyllableRomanization = showSyllableRomanization,
                 prewarmMasks = prewarmMasks,
+            )
+        }
+
+        LyricsAnimationStyle.SPICY -> {
+            SpicyWordAnimation(
+                mainText = mainText,
+                words = words,
+                isActiveLine = isVocalActive,
+                positionProvider = positionProvider,
+                adjustedEndTimeMs = adjustedEndTimeMs,
+                lyricStyle = lyricStyle,
+                lineColor = lineColor,
+                expressiveAccent = expressiveAccent,
+                focusedAlpha = focusedAlpha,
+                alignment = alignment,
+                textMeasurer = textMeasurer,
+                isPlaying = isPlaying,
+                romanizedWords = romanizedWords,
+                romanizedText = romanizedText,
+                showSyllableRomanization = showSyllableRomanization,
             )
         }
 

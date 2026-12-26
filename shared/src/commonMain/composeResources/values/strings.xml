@@ -3372,6 +3372,46 @@
     <string name="expressive_style">Expressive</string>
     <!-- Translators: Option or section label for simple style in the settings. -->
     <string name="simple_style">Simple</string>
+    <!-- Translators: Option label for the Spicy Lyrics animation style in settings. -->
+    <string name="spicy_lyrics_style">Spicy Lyrics</string>
+    <!-- Translators: Section heading for Spicy Lyrics settings. -->
+    <string name="spicy_lyrics_title">Spicy Lyrics</string>
+    <!-- Translators: Toggle label to enable or disable the Spicy Lyrics renderer. -->
+    <string name="spicy_lyrics_enable">Enable Spicy Lyrics</string>
+    <!-- Translators: Supporting text for enabling Spicy Lyrics. -->
+    <string name="spicy_lyrics_enable_desc">Spring-physics word animations, luminous glow, and smooth line fading over your lyrics providers</string>
+    <!-- Translators: Short description shown in the lyrics menu when Spicy Lyrics is off. -->
+    <string name="spicy_lyrics_menu_desc">Spring and Bloom word animations</string>
+    <!-- Translators: Label for choosing between Spicy Lyrics visual styles. -->
+    <string name="spicy_lyrics_visual_style">Visual style</string>
+    <!-- Translators: Option label for Spicy Lyrics default spring style. -->
+    <string name="spicy_lyrics_style_spring">Spring (Default)</string>
+    <!-- Translators: Option label for Spicy Lyrics bloom style. -->
+    <string name="spicy_lyrics_style_bloom">Bloom</string>
+    <!-- Translators: Label for Spicy Lyrics size multiplier slider. -->
+    <string name="spicy_lyrics_size">Spicy Lyrics size</string>
+    <!-- Translators: Toggle label to fade out already-sung lyric lines. -->
+    <string name="spicy_lyrics_fade_past_lines">Fade away previous lines</string>
+    <!-- Translators: Supporting text for fading away already-sung lyric lines. -->
+    <string name="spicy_lyrics_fade_past_lines_desc">Gradually dim and hide lines that have already been sung</string>
+    <!-- Translators: Label for Spicy Lyrics active word glow intensity slider. -->
+    <string name="spicy_lyrics_glow_intensity">Glow intensity</string>
+    <!-- Translators: Label for Spicy Lyrics inactive line scale slider. -->
+    <string name="spicy_lyrics_inactive_scale">Inactive line scale</string>
+    <!-- Translators: Toggle label to blur inactive lines while Spicy Lyrics is enabled. -->
+    <string name="spicy_lyrics_blur_inactive">Blur inactive lines</string>
+    <!-- Translators: Supporting text for blurring inactive lines in Spicy Lyrics. -->
+    <string name="spicy_lyrics_blur_inactive_desc">Apply soft depth blur to lines away from the active lyric</string>
+    <!-- Translators: Toggle label to add extra side padding to duet lines in Spicy Lyrics. -->
+    <string name="spicy_lyrics_duet_padding">Duet line padding</string>
+    <!-- Translators: Supporting text for duet line padding in Spicy Lyrics. -->
+    <string name="spicy_lyrics_duet_padding_desc">Offset multi-singer lines further toward their singer side</string>
+    <!-- Translators: Toggle label for ambient radial glow behind Spicy Lyrics. -->
+    <string name="spicy_lyrics_ambient_glow">Ambient glow background</string>
+    <!-- Translators: Supporting text for ambient radial glow behind Spicy Lyrics. -->
+    <string name="spicy_lyrics_ambient_glow_desc">Show a soft radial glow behind the active lyric line</string>
+    <!-- Translators: Content description for the quick Spicy Lyrics toggle button on the Now Playing screen. -->
+    <string name="spicy_lyrics_toggle">Toggle Spicy Lyrics</string>
     <!-- Translators: Label for text size in the lyrics. -->
     <string name="lyrics_text_color">Lyrics text color</string>
     <string name="lyrics_color_follow_theme">Follow theme</string>

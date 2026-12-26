@@ -888,12 +888,15 @@ internal fun InlineLyricsLine(
     val lyricsLineSpacing = Settings.shared.lyricsLineSpacing
 
     // Word-by-word highlighting needs lower line opacity for readability.
+    val spicyLyricsActive = Settings.shared.spicyLyricsEnabled || animStyle == LyricsAnimationStyle.SPICY
     val compactLines = LocalCompactPlayerLyrics.current
     val unlitAlpha =
         if (compactLines) {
             0.58f
         } else if (isPlusLighter) {
             0.2f
+        } else if (spicyLyricsActive) {
+            0.30f
         } else {
             0.35f
         }
@@ -903,9 +906,16 @@ internal fun InlineLyricsLine(
 
     val staggerDurationMs = (750 + staggerDelayMs).toInt()
     val scaleStaggerDurationMs = (800 + staggerDelayMs * 2).toInt()
+    val spicyInactiveScale = Settings.shared.spicyLyricsInactiveScale.coerceIn(0.85f, 1.0f)
     val targetScale =
         if (isActive || !isAutoScrollEnabled || isSelectionMode) {
             1.0f
+        } else if (spicyLyricsActive && isLrcSynced) {
+            when (distance) {
+                0, 1 -> spicyInactiveScale
+                2, 3 -> (spicyInactiveScale - 0.03f).coerceAtLeast(0.82f)
+                else -> (spicyInactiveScale - 0.06f).coerceAtLeast(0.78f)
+            }
         } else if (isLrcSynced) {
             when (distance) {
                 0, 1 -> 0.97f
@@ -1079,9 +1089,15 @@ internal fun InlineLyricsLine(
                         transformOrigin = TransformOrigin(pivotX, 0.5f)
                     }.then(
                         if (hasMultipleSingers) {
+                            val duetPaddingRatio =
+                                if (spicyLyricsActive && Settings.shared.spicyLyricsDuetPadding) {
+                                    0.14f
+                                } else {
+                                    MULTI_SINGER_PADDING_RATIO
+                                }
                             Modifier.layout { measurable, constraints ->
                                 val totalW = constraints.maxWidth
-                                val sidePx = (totalW * MULTI_SINGER_PADDING_RATIO).roundToInt()
+                                val sidePx = (totalW * duetPaddingRatio).roundToInt()
                                 val centerPx = sidePx / 2
                                 val (leftPx, rightPx) =
                                     when (visualAlignment) {

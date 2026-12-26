@@ -141,6 +141,7 @@ import com.metrolist.shared.generated.resources.share
 import com.metrolist.shared.generated.resources.sleep_timer
 import com.metrolist.shared.generated.resources.small_album_art
 import com.metrolist.shared.generated.resources.song
+import com.metrolist.shared.generated.resources.spicy_lyrics_toggle
 import com.metrolist.shared.generated.resources.unknown
 import com.metrolist.shared.generated.resources.unlike
 import com.metrolist.shared.generated.resources.video
@@ -2146,8 +2147,24 @@ internal fun PlayerActionRow(
             }
         val expandDescription = stringResource(Res.string.expand)
         val collapseDescription = stringResource(Res.string.collapse)
+        val spicyToggleDescription = stringResource(Res.string.spicy_lyrics_toggle)
         val moreLyricsOptionsDescription = stringResource(Res.string.more_lyrics_options)
+        val isSpicyActive =
+            Settings.shared.spicyLyricsEnabled ||
+                Settings.shared.lyricsAnimationStyle.equals("Spicy", ignoreCase = true)
+        val spicyColors =
+            if (LocalIsTv.current) {
+                FilledTonalToggleButtonDefaults.colors()
+            } else {
+                FilledTonalToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
         val expandInteractionSource = remember { MutableInteractionSource() }
+        val spicyInteractionSource = remember { MutableInteractionSource() }
         val menuInteractionSource = remember { MutableInteractionSource() }
 
         ButtonGroup(
@@ -2169,7 +2186,7 @@ internal fun PlayerActionRow(
                         modifier =
                             Modifier
                                 .animateWidth(expandInteractionSource, 12.dp)
-                                .size(width = 48.dp, height = 40.dp)
+                                .size(width = 44.dp, height = 40.dp)
                                 .semantics {
                                     contentDescription = if (isLyricsExpanded) collapseDescription else expandDescription
                                 },
@@ -2200,6 +2217,39 @@ internal fun PlayerActionRow(
             customItem(
                 buttonGroupContent = {
                     ToggleButton(
+                        checked = isSpicyActive,
+                        onCheckedChange = { Settings.shared.applySpicyLyricsEnabled(it) },
+                        shapes = staticConnectedMiddleButtonShapes(),
+                        contentPadding = PaddingValues(0.dp),
+                        colors = spicyColors,
+                        interactionSource = spicyInteractionSource,
+                        modifier =
+                            Modifier
+                                .animateWidth(spicyInteractionSource, 12.dp)
+                                .size(width = 44.dp, height = 40.dp)
+                                .semantics { contentDescription = spicyToggleDescription },
+                    ) {
+                        Icon(
+                            MetrolistIcons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+                menuContent = { menuState ->
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(MetrolistIcons.Outlined.AutoAwesome, contentDescription = null) },
+                        text = { Text(spicyToggleDescription) },
+                        onClick = {
+                            Settings.shared.toggleSpicyLyrics()
+                            menuState.dismiss()
+                        },
+                    )
+                },
+            )
+            customItem(
+                buttonGroupContent = {
+                    ToggleButton(
                         checked = false,
                         onCheckedChange = { onShowLyricsMenu() },
                         shapes = staticConnectedTrailingButtonShapes(),
@@ -2209,7 +2259,7 @@ internal fun PlayerActionRow(
                         modifier =
                             Modifier
                                 .animateWidth(menuInteractionSource, 12.dp)
-                                .size(width = 48.dp, height = 40.dp)
+                                .size(width = 44.dp, height = 40.dp)
                                 .semantics { contentDescription = moreLyricsOptionsDescription }
                                 .navigationPopupSource(),
                     ) {

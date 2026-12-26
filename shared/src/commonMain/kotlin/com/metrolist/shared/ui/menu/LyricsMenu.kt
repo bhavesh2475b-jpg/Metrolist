@@ -60,6 +60,10 @@ import com.metrolist.shared.generated.resources.open_lyrics_settings
 import com.metrolist.shared.generated.resources.refetch
 import com.metrolist.shared.generated.resources.save
 import com.metrolist.shared.generated.resources.sources
+import com.metrolist.shared.generated.resources.spicy_lyrics_menu_desc
+import com.metrolist.shared.generated.resources.spicy_lyrics_style_bloom
+import com.metrolist.shared.generated.resources.spicy_lyrics_style_spring
+import com.metrolist.shared.generated.resources.spicy_lyrics_title
 import com.metrolist.shared.model.LyricsProviderResult
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.previewAspectRatio
@@ -313,6 +317,44 @@ fun LyricsMenu(
                                 )
                             },
                         ),
+                        run {
+                            val isSpicyActive =
+                                Settings.shared.spicyLyricsEnabled ||
+                                    Settings.shared.lyricsAnimationStyle.equals("Spicy", ignoreCase = true)
+                            val spicyStyleLabel =
+                                stringResource(
+                                    if (Settings.shared.spicyLyricsStyle.equals("BLOOM", ignoreCase = true)) {
+                                        Res.string.spicy_lyrics_style_bloom
+                                    } else {
+                                        Res.string.spicy_lyrics_style_spring
+                                    },
+                                )
+                            Material3MenuItemData(
+                                title = { Text(stringResource(Res.string.spicy_lyrics_title)) },
+                                description = {
+                                    Text(
+                                        if (isSpicyActive) {
+                                            spicyStyleLabel
+                                        } else {
+                                            stringResource(Res.string.spicy_lyrics_menu_desc)
+                                        },
+                                    )
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = MetrolistIcons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = { Settings.shared.toggleSpicyLyrics() },
+                                trailingContent = {
+                                    ExpressiveSwitch(
+                                        checked = isSpicyActive,
+                                        onCheckedChange = { Settings.shared.applySpicyLyricsEnabled(it) },
+                                    )
+                                },
+                            )
+                        },
                         if (lyricsUiState.lyrics.any { it.time > 0L }) {
                             Material3MenuItemData(
                                 title = { Text(stringResource(Res.string.lyrics_offset)) },

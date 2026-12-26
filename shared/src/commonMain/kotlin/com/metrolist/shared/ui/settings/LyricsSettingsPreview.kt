@@ -218,6 +218,8 @@ fun LyricsSettingsPreview(
                         Settings.shared.lyricsAutoScroll,
                         Settings.shared.lyricsNeutralColor,
                         Settings.shared.lyricsAnimationStyle,
+                        Settings.shared.spicyLyricsEnabled,
+                        Settings.shared.spicyLyricsStyle,
                         if (useCurrentLyrics) songId else LYRICS_PREVIEW_VIDEO_ID,
                     ) {
                         LyricsView(

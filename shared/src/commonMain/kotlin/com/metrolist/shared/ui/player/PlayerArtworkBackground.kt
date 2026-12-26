@@ -998,3 +998,16 @@ internal fun staticConnectedTrailingButtonShapes(): ToggleButtonShapes {
         checkedShape = shape,
     )
 }
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun staticConnectedMiddleButtonShapes(): ToggleButtonShapes {
+    val middle = ButtonGroupDefaults.connectedMiddleButtonShapes()
+    val shape = middle.shape.asStaticShape()
+    val pressShape = middle.pressedShape.asStaticShape()
+    return ToggleButtonShapes(
+        shape = shape,
+        pressedShape = pressShape,
+        checkedShape = shape,
+    )
+}

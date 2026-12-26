@@ -72,10 +72,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -415,6 +417,9 @@ fun LyricsView(
         remember(Settings.shared.lyricsAnimationStyle) {
             LyricsAnimationStyle.fromString(Settings.shared.lyricsAnimationStyle)
         }
+    val spicyLyricsActive = Settings.shared.spicyLyricsEnabled || animStyle == LyricsAnimationStyle.SPICY
+    val effectiveTextSizeMultiplier =
+        textSizeMultiplier * (if (spicyLyricsActive) Settings.shared.spicyLyricsSizeScale.coerceIn(0.60f, 1.60f) else 1f)
     val isWordByWord =
         remember(lyrics, isLrcSynced, animStyle, Settings.shared.isLyricsRomanizationActive) {
             isWordByWordLyrics(lyrics, isLrcSynced, animStyle, Settings.shared.isLyricsRomanizationActive)
@@ -732,7 +737,9 @@ fun LyricsView(
                 isVisible &&
                 lyrics.isNotEmpty() &&
                 ((liquidGlassConfig.enabled && liquidGlassLyricsBlurFactor > 0.05f) ||
-                    (!liquidGlassConfig.enabled && Settings.shared.lyricsProgressiveBlur)) &&
+                    (!liquidGlassConfig.enabled &&
+                        (Settings.shared.lyricsProgressiveBlur ||
+                            (spicyLyricsActive && Settings.shared.spicyLyricsBlurInactive)))) &&
                 isAutoScrollEnabled &&
                 !isManualScrolling.value &&
                 !isSelectionMode
@@ -751,7 +758,7 @@ fun LyricsView(
         val keepAliveZoneDp =
             (
                 LYRICS_KEEP_ALIVE_ZONE_BASE_DP *
-                    ((Settings.shared.lyricsTextSize * textSizeMultiplier) / 36f).coerceAtLeast(1f)
+                    ((Settings.shared.lyricsTextSize * effectiveTextSizeMultiplier) / 36f).coerceAtLeast(1f)
             ).coerceAtMost(with(density) { constraints.maxHeight.toDp() })
         val keepAliveZonePx = with(density) { keepAliveZoneDp.roundToPx() }
 
@@ -1174,17 +1181,38 @@ fun LyricsView(
             }
         }
 
+        val showSpicyAmbientGlow =
+            spicyLyricsActive && Settings.shared.spicyLyricsDynamicGlowBg && lyrics.isNotEmpty()
         Box(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .clipToBounds()
+                    .drawBehind {
+                        if (showSpicyAmbientGlow) {
+                            val center = Offset(size.width * 0.5f, anchorY.coerceIn(0f, size.height))
+                            val radius = maxOf(size.width, size.height) * 0.58f
+                            drawRect(
+                                brush =
+                                    Brush.radialGradient(
+                                        colors =
+                                            listOf(
+                                                textColor.copy(alpha = 0.085f),
+                                                textColor.copy(alpha = 0.03f),
+                                                Color.Transparent,
+                                            ),
+                                        center = center,
+                                        radius = radius,
+                                    ),
+                            )
+                        }
+                    }.clipToBounds()
                     .lyricsTextSizePinch(!isSelectionMode && lyrics.isNotEmpty()),
             contentAlignment = Alignment.Center,
         ) {
             when {
                 isLoading && lyrics.isEmpty() -> {
-                    val lineHeight = with(density) { (Settings.shared.lyricsTextSize * textSizeMultiplier).sp.toDp() }
+                    val lineHeight =
+                        with(density) { (Settings.shared.lyricsTextSize * effectiveTextSizeMultiplier).sp.toDp() }
                     LyricsLoadingPlaceholder(
                         textColor = textColor,
                         textAlign = providerTextAlign,
@@ -1394,7 +1422,28 @@ fun LyricsView(
                                                 }.graphicsLayer {
                                                     val isActiveLine =
                                                         listItem is LyricsListItem.Line && listItem.index in highlightedLineIndices
-                                                    alpha = if (isSelectionMode || isActiveLine) 1f else itemAlpha.value
+                                                    val pastFade =
+                                                        if (spicyLyricsActive &&
+                                                            Settings.shared.spicyLyricsFadePastLines &&
+                                                            isAutoScrollEnabled &&
+                                                            !isManualScrolling.value &&
+                                                            !isSelectionMode &&
+                                                            listItem is LyricsListItem.Line &&
+                                                            highlightedLineIndices.isNotEmpty()
+                                                        ) {
+                                                            val firstActive = highlightedLineIndices.minOrNull() ?: Int.MAX_VALUE
+                                                            val linesBehind = firstActive - listItem.index
+                                                            when {
+                                                                linesBehind <= 0 -> 1f
+                                                                linesBehind == 1 -> 0.28f
+                                                                linesBehind == 2 -> 0.10f
+                                                                else -> 0f
+                                                            }
+                                                        } else {
+                                                            1f
+                                                        }
+                                                    alpha =
+                                                        (if (isSelectionMode || isActiveLine) 1f else itemAlpha.value) * pastFade
                                                     translationY =
                                                         if (isSelectionMode) {
                                                             0f
@@ -1583,7 +1632,7 @@ fun LyricsView(
                                                             isSelectionMode = isSelectionMode,
                                                             alignment = lineAlignments[idx] ?: providerTextAlign,
                                                             hasMultipleSingers = hasMultipleSingers,
-                                                            textSizeMultiplier = textSizeMultiplier,
+                                                            textSizeMultiplier = effectiveTextSizeMultiplier,
                                                             textColor = textColor,
                                                             textMeasurer = textMeasurer,
                                                             isPlaying = isPlaying && isVisible,

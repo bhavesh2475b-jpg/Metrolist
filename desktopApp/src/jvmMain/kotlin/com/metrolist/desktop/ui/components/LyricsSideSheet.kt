@@ -56,6 +56,7 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.lyrics
 import com.metrolist.shared.generated.resources.lyrics_menu
+import com.metrolist.shared.generated.resources.spicy_lyrics_toggle
 import com.metrolist.shared.model.LyricsProvider
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.Settings
@@ -197,6 +198,21 @@ internal fun DesktopLyricsContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
+                            val isSpicyActive =
+                                Settings.shared.spicyLyricsEnabled ||
+                                    Settings.shared.lyricsAnimationStyle.equals("Spicy", ignoreCase = true)
+                            IconButton(
+                                onClick = { Settings.shared.toggleSpicyLyrics() },
+                                modifier = Modifier.size(36.dp),
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.Outlined.AutoAwesome,
+                                    contentDescription = stringResource(Res.string.spicy_lyrics_toggle),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (isSpicyActive) MaterialTheme.colorScheme.primary else headerIconTint,
+                                )
+                            }
                             Box {
                                 IconButton(
                                     onClick = { showLyricsMenu = !showLyricsMenu },

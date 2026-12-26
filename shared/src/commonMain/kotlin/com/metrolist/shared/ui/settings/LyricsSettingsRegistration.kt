@@ -51,6 +51,7 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
         listOf(
             SettingsChoice("Apple", stringResource(Res.string.apple_music_style)),
             SettingsChoice("Braccato", stringResource(Res.string.braccato_style)),
+            SettingsChoice("Spicy", stringResource(Res.string.spicy_lyrics_style)),
             SettingsChoice("Expressive", stringResource(Res.string.expressive_style)),
             SettingsChoice("Simple", stringResource(Res.string.simple_style)),
             SettingsChoice("None", stringResource(Res.string.none)),
@@ -170,7 +171,14 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 valueLabel = lyricsAnimationChoices.firstOrNull { it.id == settings.lyricsAnimationStyle }?.label,
                 choices = lyricsAnimationChoices,
                 selectedChoiceId = settings.lyricsAnimationStyle,
-            ) { settings.lyricsAnimationStyle = it }
+            ) {
+                if (it == "Spicy") {
+                    settings.applySpicyLyricsEnabled(true)
+                } else {
+                    settings.spicyLyricsEnabled = false
+                    settings.lyricsAnimationStyle = it
+                }
+            }
             inlineSlider(
                 id = "lyricsTextSize",
                 title = stringResource(Res.string.lyrics_text_size),
@@ -204,6 +212,89 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 range = 10f..40f,
                 steps = 29,
             ) { settings.subtitleTextSize = it.roundToInt().toFloat() }
+        }
+        group("spicyLyrics", stringResource(Res.string.spicy_lyrics_title)) {
+            val isSpicyActive =
+                settings.spicyLyricsEnabled || settings.lyricsAnimationStyle.equals("Spicy", ignoreCase = true)
+            val percentSymbol = stringResource(Res.string.percent_symbol)
+            val spicyStyleChoices =
+                listOf(
+                    SettingsChoice("SPRING", stringResource(Res.string.spicy_lyrics_style_spring)),
+                    SettingsChoice("BLOOM", stringResource(Res.string.spicy_lyrics_style_bloom)),
+                )
+            switch(
+                id = "spicyLyricsEnabled",
+                title = stringResource(Res.string.spicy_lyrics_enable),
+                description = stringResource(Res.string.spicy_lyrics_enable_desc),
+                checked = isSpicyActive,
+            ) { settings.applySpicyLyricsEnabled(it) }
+            choice(
+                id = "spicyLyricsStyle",
+                title = stringResource(Res.string.spicy_lyrics_visual_style),
+                valueLabel =
+                    spicyStyleChoices.firstOrNull { it.id.equals(settings.spicyLyricsStyle, ignoreCase = true) }?.label,
+                choices = spicyStyleChoices,
+                selectedChoiceId = settings.spicyLyricsStyle.uppercase(),
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsStyle = it }
+            inlineSlider(
+                id = "spicyLyricsSizeScale",
+                title = stringResource(Res.string.spicy_lyrics_size),
+                valueLabel = "${(settings.spicyLyricsSizeScale * 100f).roundToInt()}$percentSymbol",
+                value = settings.spicyLyricsSizeScale,
+                defaultValue = settings.defaultValue(settings::spicyLyricsSizeScale),
+                range = 0.60f..1.60f,
+                steps = 19,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsSizeScale = (it * 20f).roundToInt() / 20f }
+            switch(
+                id = "spicyLyricsFadePastLines",
+                title = stringResource(Res.string.spicy_lyrics_fade_past_lines),
+                description = stringResource(Res.string.spicy_lyrics_fade_past_lines_desc),
+                checked = settings.spicyLyricsFadePastLines,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsFadePastLines = it }
+            inlineSlider(
+                id = "spicyLyricsGlowIntensity",
+                title = stringResource(Res.string.spicy_lyrics_glow_intensity),
+                valueLabel = "${(settings.spicyLyricsGlowIntensity * 100f).roundToInt()}$percentSymbol",
+                value = settings.spicyLyricsGlowIntensity,
+                defaultValue = settings.defaultValue(settings::spicyLyricsGlowIntensity),
+                range = 0f..1.5f,
+                steps = 14,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsGlowIntensity = (it * 10f).roundToInt() / 10f }
+            inlineSlider(
+                id = "spicyLyricsInactiveScale",
+                title = stringResource(Res.string.spicy_lyrics_inactive_scale),
+                valueLabel = "${(settings.spicyLyricsInactiveScale * 100f).roundToInt()}$percentSymbol",
+                value = settings.spicyLyricsInactiveScale,
+                defaultValue = settings.defaultValue(settings::spicyLyricsInactiveScale),
+                range = 0.85f..1.0f,
+                steps = 14,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsInactiveScale = (it * 100f).roundToInt() / 100f }
+            switch(
+                id = "spicyLyricsBlurInactive",
+                title = stringResource(Res.string.spicy_lyrics_blur_inactive),
+                description = stringResource(Res.string.spicy_lyrics_blur_inactive_desc),
+                checked = settings.spicyLyricsBlurInactive,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsBlurInactive = it }
+            switch(
+                id = "spicyLyricsDuetPadding",
+                title = stringResource(Res.string.spicy_lyrics_duet_padding),
+                description = stringResource(Res.string.spicy_lyrics_duet_padding_desc),
+                checked = settings.spicyLyricsDuetPadding,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsDuetPadding = it }
+            switch(
+                id = "spicyLyricsDynamicGlowBg",
+                title = stringResource(Res.string.spicy_lyrics_ambient_glow),
+                description = stringResource(Res.string.spicy_lyrics_ambient_glow_desc),
+                checked = settings.spicyLyricsDynamicGlowBg,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsDynamicGlowBg = it }
         }
         group("accessibility", stringResource(Res.string.lyrics_accessibility)) {
             switch(
