@@ -66,11 +66,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
+import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
 import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.kyantLiquidGlass
 import com.metrolist.shared.ui.theme.liquidGlassPress
 import com.metrolist.shared.ui.theme.liquidGlassRim
 import kotlin.math.roundToInt
@@ -162,28 +166,51 @@ private fun <T> LiquidGlassNavigationBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (pillItems.isNotEmpty()) {
+            val parentBackdropHost = LocalLiquidGlassBackdropHost.current
+            val tabsBackdrop = rememberLayerBackdrop()
             Box(
                 modifier =
                     Modifier
                         .weight(1f, fill = true)
                         .height(GlassNavHeight)
-                        .liquidGlassPress(
+                        .then(
+                            if (parentBackdropHost != null) {
+                                Modifier.kyantLiquidGlass(
+                                    backdrop = parentBackdropHost.backdrop,
+                                    shape = CircleShape,
+                                    config = config,
+                                    darkTheme = darkTheme,
+                                    refractionHeight = 14.dp,
+                                    refractionAmount = 26.dp,
+                                    depthEffect = true,
+                                    chromaticAberration = config.fullLiquidGlass,
+                                    shadowElevation = 10.dp,
+                                    exportedBackdrop = tabsBackdrop,
+                                )
+                            } else {
+                                Modifier
+                                    .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                                    .clip(CircleShape)
+                                    .liquidGlassRim(shape = CircleShape, config = config, darkTheme = darkTheme)
+                            },
+                        ).liquidGlassPress(
                             enabled = true,
                             maxSwellDp = 3.dp,
                             maxLeanDp = 2.5.dp,
                             highlightAlpha = if (darkTheme) 0.14f else 0.22f,
-                        ).shadow(elevation = 10.dp, shape = CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .liquidGlassRim(shape = CircleShape, config = config, darkTheme = darkTheme),
+                        ),
             ) {
-                LiquidGlassSampledBackdrop(
-                    shape = CircleShape,
-                    cornerRadius = GlassNavHeight / 2,
-                    config = config,
-                    darkTheme = darkTheme,
-                    refractionDepth = 0.58f,
-                    modifier = Modifier.matchParentSize(),
-                )
+                if (parentBackdropHost == null) {
+                    LiquidGlassSampledBackdrop(
+                        shape = CircleShape,
+                        cornerRadius = GlassNavHeight / 2,
+                        config = config,
+                        darkTheme = darkTheme,
+                        backdropHost = null,
+                        refractionDepth = 0.58f,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
                 BoxWithConstraints(
                     modifier =
                         Modifier
@@ -238,7 +265,13 @@ private fun <T> LiquidGlassNavigationBar(
                             } else {
                                 Color.Black.copy(alpha = (lensAlpha * 0.55f) + (1f - config.clarityFraction) * 0.05f)
                             }
-                        // Moving lens pill that swells & tracks horizontal drag (MornyeSelectionPill feel).
+                        val combinedBackdrop =
+                            if (parentBackdropHost != null) {
+                                rememberCombinedBackdrop(parentBackdropHost.backdrop, tabsBackdrop)
+                            } else {
+                                null
+                            }
+                        // Moving lens pill that swells & tracks horizontal drag (Kyant0 LiquidBottomTabs dual-layer refraction).
                         Box(
                             modifier =
                                 Modifier
@@ -246,34 +279,57 @@ private fun <T> LiquidGlassNavigationBar(
                                         IntOffset((animatedCenterPx - slotWidthPx * 0.5f).roundToInt(), 0)
                                     }.width(slotWidth)
                                     .fillMaxHeight()
-                                    .graphicsLayer {
-                                        scaleX = lensScaleX
-                                        scaleY = lensScaleY
-                                    }.clip(CircleShape)
-                                    .background(lensFill)
                                     .then(
-                                        if (config.outlines) {
-                                            Modifier.border(
-                                                width = if (isDraggingLens) 1.dp else 0.7.dp,
-                                                brush =
-                                                    Brush.verticalGradient(
-                                                        colors =
-                                                            if (darkTheme) {
-                                                                listOf(
-                                                                    Color.White.copy(alpha = if (isDraggingLens) 0.44f else 0.28f),
-                                                                    Color.White.copy(alpha = if (isDraggingLens) 0.10f else 0.04f),
-                                                                )
-                                                            } else {
-                                                                listOf(
-                                                                    Color.White.copy(alpha = if (isDraggingLens) 0.88f else 0.70f),
-                                                                    Color.Black.copy(alpha = 0.06f),
-                                                                )
-                                                            },
-                                                    ),
+                                        if (combinedBackdrop != null) {
+                                            Modifier.kyantLiquidGlass(
+                                                backdrop = combinedBackdrop,
                                                 shape = CircleShape,
+                                                config = config,
+                                                darkTheme = darkTheme,
+                                                tintOverride = lensFill,
+                                                blurRadiusOverride = if (isDraggingLens) 1.dp else 3.dp,
+                                                refractionHeight = if (isDraggingLens) 12.dp else 8.dp,
+                                                refractionAmount = if (isDraggingLens) 22.dp else 14.dp,
+                                                depthEffect = true,
+                                                chromaticAberration = isDraggingLens || config.fullLiquidGlass,
+                                                highlightIntensity = if (isDraggingLens) 1f else 0.72f,
+                                                layerBlock = {
+                                                    scaleX = lensScaleX
+                                                    scaleY = lensScaleY
+                                                },
                                             )
                                         } else {
                                             Modifier
+                                                .graphicsLayer {
+                                                    scaleX = lensScaleX
+                                                    scaleY = lensScaleY
+                                                }.clip(CircleShape)
+                                                .background(lensFill)
+                                                .then(
+                                                    if (config.outlines) {
+                                                        Modifier.border(
+                                                            width = if (isDraggingLens) 1.dp else 0.7.dp,
+                                                            brush =
+                                                                Brush.verticalGradient(
+                                                                    colors =
+                                                                        if (darkTheme) {
+                                                                            listOf(
+                                                                                Color.White.copy(alpha = if (isDraggingLens) 0.44f else 0.28f),
+                                                                                Color.White.copy(alpha = if (isDraggingLens) 0.10f else 0.04f),
+                                                                            )
+                                                                        } else {
+                                                                            listOf(
+                                                                                Color.White.copy(alpha = if (isDraggingLens) 0.88f else 0.70f),
+                                                                                Color.Black.copy(alpha = 0.06f),
+                                                                            )
+                                                                        },
+                                                                ),
+                                                            shape = CircleShape,
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
                                         },
                                     ),
                         )
@@ -396,22 +452,44 @@ private fun <T> LiquidGlassNavigationBar(
                 targetValue = if (selected) activeColor else inactiveColor,
                 label = "liquidGlassSearchTint",
             )
+            val orbBackdropHost = LocalLiquidGlassBackdropHost.current
             Box(
                 modifier =
                     itemModifier(separateItem.key)
                         .size(GlassNavHeight)
-                        .graphicsLayer {
-                            scaleX = pressScale
-                            scaleY = pressScale
-                        }.liquidGlassPress(
+                        .then(
+                            if (orbBackdropHost != null) {
+                                Modifier.kyantLiquidGlass(
+                                    backdrop = orbBackdropHost.backdrop,
+                                    shape = CircleShape,
+                                    config = config,
+                                    darkTheme = darkTheme,
+                                    tintOverride = orbTint,
+                                    refractionHeight = 14.dp,
+                                    refractionAmount = 26.dp,
+                                    depthEffect = true,
+                                    chromaticAberration = true,
+                                    shadowElevation = 10.dp,
+                                    layerBlock = {
+                                        scaleX = pressScale
+                                        scaleY = pressScale
+                                    },
+                                )
+                            } else {
+                                Modifier
+                                    .graphicsLayer {
+                                        scaleX = pressScale
+                                        scaleY = pressScale
+                                    }.shadow(elevation = 10.dp, shape = CircleShape, clip = false)
+                                    .clip(CircleShape)
+                                    .liquidGlassRim(shape = CircleShape, config = config, darkTheme = darkTheme)
+                            },
+                        ).liquidGlassPress(
                             enabled = true,
                             maxSwellDp = 3.5.dp,
                             maxLeanDp = 3.dp,
                             highlightAlpha = if (darkTheme) 0.18f else 0.26f,
-                        ).shadow(elevation = 10.dp, shape = CircleShape, clip = false)
-                        .clip(CircleShape)
-                        .liquidGlassRim(shape = CircleShape, config = config, darkTheme = darkTheme)
-                        .focusOutline(CircleShape)
+                        ).focusOutline(CircleShape)
                         .selectable(
                             selected = selected,
                             onClick = { onSelect(separateItem.key) },
@@ -421,15 +499,18 @@ private fun <T> LiquidGlassNavigationBar(
                         ),
                 contentAlignment = Alignment.Center,
             ) {
-                LiquidGlassSampledBackdrop(
-                    shape = CircleShape,
-                    cornerRadius = GlassNavHeight / 2,
-                    config = config,
-                    darkTheme = darkTheme,
-                    tintOverride = orbTint,
-                    refractionDepth = 0.62f,
-                    modifier = Modifier.matchParentSize(),
-                )
+                if (orbBackdropHost == null) {
+                    LiquidGlassSampledBackdrop(
+                        shape = CircleShape,
+                        cornerRadius = GlassNavHeight / 2,
+                        config = config,
+                        darkTheme = darkTheme,
+                        backdropHost = null,
+                        tintOverride = orbTint,
+                        refractionDepth = 0.62f,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
                 Icon(
                     imageVector = if (selected) separateItem.selectedIcon else separateItem.icon,
                     contentDescription = separateItem.label,

@@ -2071,7 +2071,6 @@ fun MetrolistApp(
                             )
                         }
                     }
-                    }
 
                     PlaylistSnackbarHost(
                         hostState = snackbarHostState,
@@ -2100,6 +2099,7 @@ fun MetrolistApp(
                                 ).zIndex(100f),
                     ) { snackbarData ->
                         DynamicNotificationPill(snackbarData)
+                    }
                     }
 
                     PopupVisibility(visible = showContinuePlaybackPrompt) {

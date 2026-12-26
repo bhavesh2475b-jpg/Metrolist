@@ -24,12 +24,16 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 
 @Composable
@@ -53,6 +57,8 @@ internal fun Material3MenuGroupItem(
     index: Int,
     count: Int,
 ) {
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val shape =
         when {
             count == 1 -> ComponentShapes.MenuGroupShape
@@ -60,16 +66,35 @@ internal fun Material3MenuGroupItem(
             index == count - 1 -> RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
             else -> RoundedCornerShape(5.dp)
         }
+    val glassContainerColor =
+        if (darkTheme) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.56f)
 
     Card(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .animateContentSize(),
+                .animateContentSize()
+                .then(
+                    if (liquidGlassConfig.enabled) {
+                        Modifier.liquidGlassRim(
+                            shape = shape,
+                            config = liquidGlassConfig,
+                            darkTheme = darkTheme,
+                            intensity = 0.62f,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
         shape = shape,
         colors =
             item.cardColors ?: CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                containerColor =
+                    if (liquidGlassConfig.enabled) {
+                        glassContainerColor
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
             ),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {

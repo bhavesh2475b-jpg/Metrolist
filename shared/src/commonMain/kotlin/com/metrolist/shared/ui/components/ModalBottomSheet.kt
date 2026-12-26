@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -59,7 +60,10 @@ import com.metrolist.shared.generated.resources.expand
 import com.metrolist.shared.ui.navigation.LocalNavigationContainerState
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.theme.ComponentShapes
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
 import com.metrolist.shared.ui.theme.currentAppearanceLocals
+import com.metrolist.shared.ui.theme.liquidGlassRim
+import com.metrolist.shared.ui.theme.overlayGlassColor
 import com.metrolist.shared.ui.utils.mouseWheelScroll
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -176,6 +180,11 @@ fun ModalBottomSheet(
                             contentWindowInsets().only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                         ),
                     content = {
+                        val liquidGlassConfig = LocalLiquidGlassConfig.current
+                        val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+                        val resolvedContainerColor =
+                            if (liquidGlassConfig.enabled) liquidGlassConfig.overlayGlassColor(darkTheme) else containerColor
+                        val resolvedTonalElevation = if (liquidGlassConfig.enabled) 0.dp else tonalElevation
                         Surface(
                             modifier =
                                 modifier
@@ -184,6 +193,17 @@ fun ModalBottomSheet(
                                     }.widthIn(max = sheetMaxWidth)
                                     .fillMaxWidth()
                                     .then(
+                                        if (liquidGlassConfig.enabled) {
+                                            Modifier.liquidGlassRim(
+                                                shape = shape,
+                                                config = liquidGlassConfig,
+                                                darkTheme = darkTheme,
+                                                intensity = 0.88f,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    ).then(
                                         if (gesturesEnabled) {
                                             Modifier
                                                 .nestedScroll(nestedScrollConnection)
@@ -218,9 +238,9 @@ fun ModalBottomSheet(
                                         }
                                     },
                             shape = shape,
-                            color = containerColor,
+                            color = resolvedContainerColor,
                             contentColor = contentColor,
-                            tonalElevation = tonalElevation,
+                            tonalElevation = resolvedTonalElevation,
                         ) {
                             Column(
                                 Modifier

@@ -85,6 +85,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -124,6 +125,8 @@ import com.metrolist.shared.ui.navigation.PredictiveNavigationContent
 import com.metrolist.shared.ui.navigation.rememberHingeSplitState
 import com.metrolist.shared.ui.navigation.rememberNavigationMotion
 import com.metrolist.shared.ui.navigation.widthBreakpoint
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.ui.utils.desktopArrowScroll
 import com.metrolist.shared.ui.utils.segmentedGroupShape
@@ -1026,9 +1029,21 @@ internal fun SettingsNavigationRow(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val liquidGlassConfig = LocalLiquidGlassConfig.current
+    val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val shape = segmentedGroupShape(first, last, pressed)
+    val targetColor =
+        if (liquidGlassConfig.enabled) {
+            if (darkTheme) {
+                Color.White.copy(alpha = if (pressed) 0.14f else 0.08f)
+            } else {
+                Color.White.copy(alpha = if (pressed) 0.72f else 0.56f)
+            }
+        } else {
+            if (pressed) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer
+        }
     val containerColor by animateColorAsState(
-        if (pressed) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        targetColor,
         label = "settingsRootRow",
     )
     Row(
@@ -1037,7 +1052,18 @@ internal fun SettingsNavigationRow(
                 .fillMaxWidth()
                 .heightIn(min = 72.dp)
                 .then(focusModifier(shape))
-                .clip(shape)
+                .then(
+                    if (liquidGlassConfig.enabled) {
+                        Modifier.liquidGlassRim(
+                            shape = shape,
+                            config = liquidGlassConfig,
+                            darkTheme = darkTheme,
+                            intensity = 0.62f,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ).clip(shape)
                 .background(containerColor)
                 .focusOutline(shape)
                 .clickable(interactionSource = interactionSource, indication = ripple(enableFocusIndication = false), onClick = onClick)

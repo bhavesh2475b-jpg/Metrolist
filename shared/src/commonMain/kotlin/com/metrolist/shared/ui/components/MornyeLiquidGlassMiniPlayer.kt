@@ -71,7 +71,9 @@ import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
+import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
 import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.kyantLiquidGlass
 import com.metrolist.shared.ui.theme.liquidGlassPress
 import com.metrolist.shared.ui.theme.liquidGlassRim
 import kotlinx.coroutines.Job
@@ -79,8 +81,9 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Floating Liquid Glass mini-player capsule matching Mornye's `MornyeGlass.navigation` mini player:
- * - Full-pill 64.dp capsule floating above the tab bar with live backdrop refraction & specular rim
+ * Floating Liquid Glass mini-player capsule powered by Kyant0's AndroidLiquidGlass `drawBackdrop`:
+ * - Full-pill 64.dp capsule floating above the tab bar with real vibrancy, Gaussian blur, analytical
+ *   rounded-rect lens refraction, specular Highlight, soft Shadow, and InnerShadow
  * - Compact 44.dp rounded-square cover artwork
  * - Crisp title/artist with marquee & slim inner bottom progress bar
  * - Clean Play/Pause and Next icons + press-give physics + horizontal swipe-to-skip
@@ -103,6 +106,7 @@ fun MornyeLiquidGlassMiniPlayer(
 ) {
     val haptics = rememberMetrolistHaptics()
     val config = LocalLiquidGlassConfig.current
+    val backdropHost = LocalLiquidGlassBackdropHost.current
     val effectiveConfig = if (config.enabled) config else config.copy(enabled = true)
     val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val contentColor = if (darkTheme) Color.White else Color(0xFF121214)
@@ -134,21 +138,43 @@ fun MornyeLiquidGlassMiniPlayer(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .height(64.dp)
-                .graphicsLayer {
-                    translationX = dragOffsetX
-                    scaleX = pressScale
-                    scaleY = pressScale
-                }.liquidGlassPress(
+                .then(
+                    if (backdropHost != null) {
+                        Modifier.kyantLiquidGlass(
+                            backdrop = backdropHost.backdrop,
+                            shape = capsuleShape,
+                            config = effectiveConfig,
+                            darkTheme = darkTheme,
+                            refractionHeight = 14.dp,
+                            refractionAmount = 26.dp,
+                            depthEffect = true,
+                            chromaticAberration = effectiveConfig.fullLiquidGlass,
+                            shadowElevation = 10.dp,
+                            layerBlock = {
+                                translationX = dragOffsetX
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            },
+                        )
+                    } else {
+                        Modifier
+                            .graphicsLayer {
+                                translationX = dragOffsetX
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            }.shadow(elevation = 10.dp, shape = capsuleShape, clip = false)
+                            .clip(capsuleShape)
+                            .liquidGlassRim(
+                                shape = capsuleShape,
+                                config = effectiveConfig,
+                                darkTheme = darkTheme,
+                            )
+                    },
+                ).liquidGlassPress(
                     enabled = true,
                     maxSwellDp = 3.5.dp,
                     maxLeanDp = 3.dp,
                     highlightAlpha = if (darkTheme) 0.16f else 0.24f,
-                ).shadow(elevation = 10.dp, shape = capsuleShape, clip = false)
-                .clip(capsuleShape)
-                .liquidGlassRim(
-                    shape = capsuleShape,
-                    config = effectiveConfig,
-                    darkTheme = darkTheme,
                 ).pointerInput(canSkipNext, canSkipPrevious, layoutDirection, swipeThreshold) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -193,25 +219,28 @@ fun MornyeLiquidGlassMiniPlayer(
                     onClick = onExpand,
                 ),
     ) {
-        LiquidGlassSampledBackdrop(
-            shape = capsuleShape,
-            cornerRadius = 32.dp,
-            config = effectiveConfig,
-            darkTheme = darkTheme,
-            refractionDepth = 0.54f,
-            modifier = Modifier.matchParentSize(),
-            fallbackContent =
-                song.previewThumbnailUrl?.let { url ->
-                    {
-                        AsyncImage(
-                            url = url,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                },
-        )
+        if (backdropHost == null) {
+            LiquidGlassSampledBackdrop(
+                shape = capsuleShape,
+                cornerRadius = 32.dp,
+                config = effectiveConfig,
+                darkTheme = darkTheme,
+                backdropHost = null,
+                refractionDepth = 0.54f,
+                modifier = Modifier.matchParentSize(),
+                fallbackContent =
+                    song.previewThumbnailUrl?.let { url ->
+                        {
+                            AsyncImage(
+                                url = url,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    },
+            )
+        }
 
         Row(
             modifier =

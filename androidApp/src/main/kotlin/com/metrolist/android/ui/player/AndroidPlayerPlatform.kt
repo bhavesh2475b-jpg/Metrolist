@@ -116,6 +116,7 @@ import com.metrolist.shared.ui.settings.SettingsPageId
 import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
 import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
 import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.kyantLiquidGlass
 import com.metrolist.shared.ui.theme.liquidGlassPourMotion
 import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.viewmodels.LyricsUiState
@@ -636,40 +637,63 @@ class AndroidPlayerPlatform(
                                 progress = openProgress.value,
                                 transformOrigin = TransformOrigin(0.5f, 1f),
                                 verticalOffsetPx = with(density) { 64.dp.toPx() },
-                            ).graphicsLayer {
-                                translationY = dragOffsetY.coerceAtLeast(0f)
-                            }.clip(sheetShape)
-                            .liquidGlassRim(
-                                shape = sheetShape,
-                                config = liquidGlassConfig,
-                                darkTheme = darkTheme,
-                                intensity = 0.95f,
+                            ).then(
+                                if (backdropHost != null) {
+                                    Modifier.kyantLiquidGlass(
+                                        backdrop = backdropHost.backdrop,
+                                        shape = sheetShape,
+                                        config = liquidGlassConfig,
+                                        darkTheme = darkTheme,
+                                        tintOverride = sheetTint,
+                                        refractionHeight = 16.dp,
+                                        refractionAmount = 28.dp,
+                                        depthEffect = true,
+                                        chromaticAberration = liquidGlassConfig.fullLiquidGlass,
+                                        shadowElevation = 14.dp,
+                                        layerBlock = {
+                                            translationY = dragOffsetY.coerceAtLeast(0f)
+                                        },
+                                    )
+                                } else {
+                                    Modifier
+                                        .graphicsLayer {
+                                            translationY = dragOffsetY.coerceAtLeast(0f)
+                                        }.clip(sheetShape)
+                                        .liquidGlassRim(
+                                            shape = sheetShape,
+                                            config = liquidGlassConfig,
+                                            darkTheme = darkTheme,
+                                            intensity = 0.95f,
+                                        )
+                                },
                             ),
                 ) {
-                    LiquidGlassSampledBackdrop(
-                        shape = sheetShape,
-                        cornerRadius = 32.dp,
-                        config = liquidGlassConfig,
-                        darkTheme = darkTheme,
-                        backdropHost = backdropHost,
-                        tintOverride = sheetTint,
-                        refractionDepth = 0.44f,
-                        chromaticAberration = if (liquidGlassConfig.fullLiquidGlass) 0.30f else 0.14f,
-                        modifier = Modifier.matchParentSize(),
-                        fallbackContent = {
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        if (darkTheme) {
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
-                                        },
-                                    ),
-                            )
-                        },
-                    )
+                    if (backdropHost == null) {
+                        LiquidGlassSampledBackdrop(
+                            shape = sheetShape,
+                            cornerRadius = 32.dp,
+                            config = liquidGlassConfig,
+                            darkTheme = darkTheme,
+                            backdropHost = null,
+                            tintOverride = sheetTint,
+                            refractionDepth = 0.44f,
+                            chromaticAberration = if (liquidGlassConfig.fullLiquidGlass) 0.30f else 0.14f,
+                            modifier = Modifier.matchParentSize(),
+                            fallbackContent = {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            if (darkTheme) {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                                            },
+                                        ),
+                                )
+                            },
+                        )
+                    }
                     Column(
                         modifier =
                             Modifier

@@ -156,6 +156,7 @@ import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.theme.LiquidGlassSampledBackdrop
 import com.metrolist.shared.ui.theme.LocalLiquidGlassBackdropHost
 import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.kyantLiquidGlass
 import com.metrolist.shared.ui.theme.liquidGlassPourMotion
 import com.metrolist.shared.ui.theme.liquidGlassRim
 import com.metrolist.shared.utils.formatPlaybackSpeed
@@ -750,41 +751,64 @@ private fun LiquidGlassPlayerMenuContainer(
                         progress = openProgress.value,
                         transformOrigin = TransformOrigin(0.5f, 1f),
                         verticalOffsetPx = with(density) { 56.dp.toPx() },
-                    ).graphicsLayer {
-                        translationY = dragOffsetY.coerceAtLeast(0f)
-                    }.shadow(elevation = 16.dp, shape = panelShape, clip = false)
-                    .clip(panelShape)
-                    .liquidGlassRim(
-                        shape = panelShape,
-                        config = config,
-                        darkTheme = darkTheme,
-                        intensity = 0.95f,
+                    ).then(
+                        if (backdropHost != null) {
+                            Modifier.kyantLiquidGlass(
+                                backdrop = backdropHost.backdrop,
+                                shape = panelShape,
+                                config = config,
+                                darkTheme = darkTheme,
+                                tintOverride = panelTint,
+                                refractionHeight = 18.dp,
+                                refractionAmount = 32.dp,
+                                depthEffect = true,
+                                chromaticAberration = config.fullLiquidGlass,
+                                shadowElevation = 16.dp,
+                                layerBlock = {
+                                    translationY = dragOffsetY.coerceAtLeast(0f)
+                                },
+                            )
+                        } else {
+                            Modifier
+                                .graphicsLayer {
+                                    translationY = dragOffsetY.coerceAtLeast(0f)
+                                }.shadow(elevation = 16.dp, shape = panelShape, clip = false)
+                                .clip(panelShape)
+                                .liquidGlassRim(
+                                    shape = panelShape,
+                                    config = config,
+                                    darkTheme = darkTheme,
+                                    intensity = 0.95f,
+                                )
+                        },
                     ),
         ) {
-            LiquidGlassSampledBackdrop(
-                shape = panelShape,
-                cornerRadius = 30.dp,
-                config = config,
-                darkTheme = darkTheme,
-                backdropHost = backdropHost,
-                tintOverride = panelTint,
-                refractionDepth = 0.52f,
-                chromaticAberration = if (config.fullLiquidGlass) 0.36f else 0.16f,
-                modifier = Modifier.matchParentSize(),
-                fallbackContent = {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(
-                                if (darkTheme) {
-                                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.84f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f)
-                                },
-                            ),
-                    )
-                },
-            )
+            if (backdropHost == null) {
+                LiquidGlassSampledBackdrop(
+                    shape = panelShape,
+                    cornerRadius = 30.dp,
+                    config = config,
+                    darkTheme = darkTheme,
+                    backdropHost = null,
+                    tintOverride = panelTint,
+                    refractionDepth = 0.52f,
+                    chromaticAberration = if (config.fullLiquidGlass) 0.36f else 0.16f,
+                    modifier = Modifier.matchParentSize(),
+                    fallbackContent = {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(
+                                    if (darkTheme) {
+                                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.84f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f)
+                                    },
+                                ),
+                        )
+                    },
+                )
+            }
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Drag handle pill supporting smooth swipe-down dismissal.
                 Box(

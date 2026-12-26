@@ -420,6 +420,7 @@ kotlin {
                 implementation(libs.multiplatform.settings.datastore)
 
                 implementation(libs.materialKolor)
+                api(libs.kyant.backdrop)
 
                 api(libs.shimmer)
 

@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -29,24 +31,35 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
 import com.metrolist.shared.settings.AppThemeStyle
 import com.metrolist.shared.settings.LiquidGlassAccent
 import com.metrolist.shared.settings.Settings
@@ -112,18 +125,16 @@ data class LiquidGlassConfig(
 }
 
 /**
- * Shared recorded backdrop layer positioned in root window coordinates so floating glass
- * chrome (nav bar, mini-player, player buttons) can sample & refract live pixels behind
- * them without blurring their own foreground icons/text.
+ * Shared Kyant0 [LayerBackdrop] holder so floating glass chrome (nav bar, mini-player, snackbars,
+ * player buttons, 3-dot menu, Automix sheet) can refract live pixels underneath with full inverse
+ * transform support and zero recursion.
  */
 @Stable
 class LiquidGlassBackdropHost(
-    val layer: GraphicsLayer,
+    val backdrop: LayerBackdrop,
 ) {
-    var rootOrigin by mutableStateOf(Offset.Zero)
-        internal set
-    var hasContent by mutableStateOf(false)
-        internal set
+    val layer: GraphicsLayer
+        get() = backdrop.graphicsLayer
 }
 
 val LocalLiquidGlassConfig = compositionLocalOf { LiquidGlassConfig() }
@@ -132,12 +143,12 @@ val LocalLiquidGlassBackdropHost = compositionLocalOf<LiquidGlassBackdropHost?> 
 
 @Composable
 fun rememberLiquidGlassBackdropHost(): LiquidGlassBackdropHost {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { LiquidGlassBackdropHost(layer) }
+    val backdrop = rememberLayerBackdrop()
+    return remember(backdrop) { LiquidGlassBackdropHost(backdrop) }
 }
 
 /**
- * Records this node's content into [host]'s [GraphicsLayer] while still drawing normally.
+ * Records this node's content into [host]'s Kyant0 [LayerBackdrop] while still drawing normally.
  * Must be placed on a sibling behind floating glass surfaces (never as an ancestor of the glass surface).
  */
 fun Modifier.liquidGlassBackdropSource(
@@ -145,19 +156,7 @@ fun Modifier.liquidGlassBackdropSource(
     enabled: Boolean,
 ): Modifier {
     if (host == null || !enabled) return this
-    return this
-        .onGloballyPositioned { coords ->
-            host.rootOrigin = coords.positionInRoot()
-        }.drawWithContent {
-            host.layer.record {
-                this@drawWithContent.drawContent()
-            }
-            val ready = host.layer.size.width > 0 && host.layer.size.height > 0
-            if (host.hasContent != ready) {
-                host.hasContent = ready
-            }
-            drawLayer(host.layer)
-        }
+    return this.layerBackdrop(host.backdrop)
 }
 
 @Composable
@@ -280,8 +279,119 @@ expect fun Modifier.liquidGlassBackdropEffect(
 internal expect val liquidGlassShaderAppliesTint: Boolean
 
 /**
- * Renders the live recorded backdrop from [LocalLiquidGlassBackdropHost] aligned to this
- * surface's window coordinates and passed through the platform Liquid Glass refraction/blur shader.
+ * Applies Kyant0 AndroidLiquidGlass (`com.kyant.backdrop.drawBackdrop`) optics to any same-window
+ * surface over [backdrop]: vibrancy, color controls, Gaussian blur, analytical rounded-rect lens
+ * refraction (with optional chromatic dispersion), directional specular highlight, soft drop shadow,
+ * and subtle inner luminous edge.
+ *
+ * Do NOT chain `.clip(shape)` before this modifier so the outer [Shadow] is not clipped.
+ */
+@Composable
+fun Modifier.kyantLiquidGlass(
+    backdrop: Backdrop,
+    shape: Shape,
+    config: LiquidGlassConfig = LocalLiquidGlassConfig.current,
+    darkTheme: Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+    tintOverride: Color? = null,
+    blurRadiusOverride: Dp? = null,
+    refractionHeight: Dp = 14.dp,
+    refractionAmount: Dp = 26.dp,
+    depthEffect: Boolean = true,
+    chromaticAberration: Boolean = config.fullLiquidGlass,
+    highlightIntensity: Float = if (config.outlines) 1f else 0f,
+    shadowElevation: Dp = 0.dp,
+    exportedBackdrop: LayerBackdrop? = null,
+    layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
+): Modifier {
+    val tint = tintOverride ?: config.bodyTintColor(darkTheme)
+    val effectiveBlur = blurRadiusOverride ?: (config.blurRadiusDp * 0.72f).coerceIn(3.dp, 18.dp)
+    val supportsLens = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape
+    val rimLightTop =
+        if (darkTheme) {
+            Color.White.copy(alpha = 0.12f * (0.4f + 0.6f * config.clarityFraction))
+        } else {
+            Color.White.copy(alpha = 0.30f * (0.4f + 0.6f * config.clarityFraction))
+        }
+    return this.drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            vibrancy()
+            colorControls(
+                brightness = if (darkTheme) -0.02f else 0.08f,
+                saturation = if (darkTheme) 1.42f else 1.28f,
+            )
+            blur(effectiveBlur.toPx())
+            if (supportsLens && refractionHeight > 0.dp && refractionAmount > 0.dp) {
+                val depthScale = (0.65f + 0.55f * config.clarityFraction).coerceIn(0.65f, 1.25f)
+                lens(
+                    refractionHeight = (refractionHeight * depthScale).toPx(),
+                    refractionAmount = (refractionAmount * depthScale).toPx(),
+                    depthEffect = depthEffect,
+                    chromaticAberration = chromaticAberration,
+                )
+            }
+        },
+        highlight = {
+            if (config.outlines && highlightIntensity > 0.01f) {
+                Highlight(
+                    width = if (darkTheme) 0.75.dp else 1.dp,
+                    alpha = (highlightIntensity * if (darkTheme) 0.85f else 0.95f).coerceIn(0f, 1f),
+                    style =
+                        HighlightStyle.Default(
+                            color = Color.White.copy(alpha = if (darkTheme) 0.58f else 0.82f),
+                            blendMode = BlendMode.Plus,
+                            angle = 45f,
+                            falloff = 1.2f,
+                        ),
+                )
+            } else {
+                null
+            }
+        },
+        shadow = {
+            if (shadowElevation > 0.dp) {
+                Shadow(
+                    radius = shadowElevation * 1.8f,
+                    offset = DpOffset(0.dp, shadowElevation * 0.35f),
+                    color = Color.Black.copy(alpha = if (darkTheme) 0.32f else 0.14f),
+                )
+            } else {
+                null
+            }
+        },
+        innerShadow = {
+            if (config.outlines && highlightIntensity > 0.01f) {
+                InnerShadow(
+                    radius = 12.dp,
+                    offset = DpOffset(0.dp, 2.dp),
+                    color = Color.White,
+                    alpha = (if (darkTheme) 0.14f else 0.22f) * highlightIntensity,
+                )
+            } else {
+                null
+            }
+        },
+        layerBlock = layerBlock,
+        exportedBackdrop = exportedBackdrop,
+        onDrawSurface = {
+            drawRect(tint)
+            drawRect(
+                brush =
+                    Brush.verticalGradient(
+                        0f to rimLightTop,
+                        0.40f to Color.Transparent,
+                        1f to Color.Transparent,
+                    ),
+            )
+        },
+    )
+}
+
+/**
+ * Renders the live recorded backdrop from [LocalLiquidGlassBackdropHost] through Kyant0's
+ * `drawBackdrop` optical pipeline (vibrancy + blur + lens refraction + highlight + inner shadow).
+ * Falls back cleanly to [fallbackContent] with the platform shader when no live backdrop host exists.
  */
 @Composable
 fun LiquidGlassSampledBackdrop(
@@ -295,50 +405,40 @@ fun LiquidGlassSampledBackdrop(
     refractionDepth: Float = config.restingRefractionDepth,
     chromaticAberration: Float = if (config.fullLiquidGlass) 0.34f else 0.14f,
     rimIntensity: Float = if (config.outlines) 1f else 0f,
+    exportedBackdrop: LayerBackdrop? = null,
     fallbackContent: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     val tint = tintOverride ?: config.bodyTintColor(darkTheme)
-    var myOrigin by remember { mutableStateOf(Offset.Zero) }
-    val density = LocalDensity.current
-    val cornerRadiusPx = with(density) { cornerRadius.toPx() }
-    val hasRecordedBackdrop = backdropHost != null && backdropHost.hasContent
-    val shaderRuns = (hasRecordedBackdrop || fallbackContent != null) && liquidGlassShaderAppliesTint
+    if (backdropHost != null) {
+        val refractScale = (refractionDepth / 0.42f).coerceIn(0.45f, 1.65f)
+        Box(
+            modifier =
+                modifier.kyantLiquidGlass(
+                    backdrop = backdropHost.backdrop,
+                    shape = shape,
+                    config = config,
+                    darkTheme = darkTheme,
+                    tintOverride = tint,
+                    refractionHeight = (12.dp * refractScale).coerceIn(6.dp, 26.dp),
+                    refractionAmount = (22.dp * refractScale).coerceIn(10.dp, 46.dp),
+                    depthEffect = true,
+                    chromaticAberration = chromaticAberration >= 0.18f || config.fullLiquidGlass,
+                    highlightIntensity = rimIntensity,
+                    exportedBackdrop = exportedBackdrop,
+                ),
+        )
+        return
+    }
+
+    val shaderRuns = fallbackContent != null && liquidGlassShaderAppliesTint
     val rimLightTop =
         if (darkTheme) {
             Color.White.copy(alpha = 0.14f * (0.4f + 0.6f * config.clarityFraction))
         } else {
             Color.White.copy(alpha = 0.38f * (0.4f + 0.6f * config.clarityFraction))
         }
-    Box(
-        modifier =
-            modifier
-                .clip(shape)
-                .onGloballyPositioned { coords -> myOrigin = coords.positionInRoot() },
-    ) {
-        if (hasRecordedBackdrop) {
-            Box(
-                modifier =
-                    Modifier
-                        .matchParentSize()
-                        .liquidGlassBackdropEffect(
-                            blurRadius = config.blurRadiusDp,
-                            tint = tint,
-                            saturation = if (darkTheme) 1.32f else 1.15f,
-                            bodyShade = config.bodyShade(darkTheme),
-                            fullMotion = config.fullLiquidGlass,
-                            chromaticAberration = chromaticAberration,
-                            cornerRadius = cornerRadius,
-                            refractionDepth = refractionDepth,
-                            rimIntensity = rimIntensity,
-                        ).drawBehind {
-                            val dx = backdropHost.rootOrigin.x - myOrigin.x
-                            val dy = backdropHost.rootOrigin.y - myOrigin.y
-                            translate(left = dx, top = dy) {
-                                drawLayer(backdropHost.layer)
-                            }
-                        },
-            )
-        } else if (fallbackContent != null) {
+    Box(modifier = modifier.clip(shape)) {
+        if (fallbackContent != null) {
             Box(
                 modifier =
                     Modifier
@@ -357,32 +457,28 @@ fun LiquidGlassSampledBackdrop(
                 content = fallbackContent,
             )
         }
-        // Only apply a separate tint fill when the shader didn't already composite it.
-        // Always add a subtle top specular catchlight sheen so the glass surface reads optically.
         Box(
             modifier =
                 Modifier
                     .matchParentSize()
                     .then(if (!shaderRuns) Modifier.background(tint) else Modifier)
                     .drawBehind {
-                        if (cornerRadiusPx >= 0f) {
-                            drawRect(
-                                brush =
-                                    Brush.verticalGradient(
-                                        0f to rimLightTop,
-                                        0.42f to Color.Transparent,
-                                        1f to Color.Transparent,
-                                    ),
-                            )
-                        }
+                        drawRect(
+                            brush =
+                                Brush.verticalGradient(
+                                    0f to rimLightTop,
+                                    0.42f to Color.Transparent,
+                                    1f to Color.Transparent,
+                                ),
+                        )
                     },
         )
     }
 }
 
 /**
- * Reusable Mornye-style Liquid Glass panel. Renders a refracted/blurred glass body (and specular rim
- * when enabled) behind crisp, unblurred foreground [content].
+ * Reusable Liquid Glass panel powered by Kyant0's `drawBackdrop` optical lens pipeline.
+ * Renders a refracted/blurred glass body behind crisp, unblurred foreground [content].
  */
 @Composable
 fun LiquidGlassPanel(
@@ -397,31 +493,63 @@ fun LiquidGlassPanel(
     backdropContent: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val backdropHost = LocalLiquidGlassBackdropHost.current
     Box(
         modifier =
-            modifier
-                .clip(shape)
-                .liquidGlassRim(
+            if (backdropHost != null) {
+                val refractScale = (refractionDepth / 0.42f).coerceIn(0.45f, 1.65f)
+                modifier.kyantLiquidGlass(
+                    backdrop = backdropHost.backdrop,
                     shape = shape,
                     config = config,
                     darkTheme = darkTheme,
-                    intensity = highlightIntensity,
-                ),
+                    tintOverride = tintOverride,
+                    refractionHeight = (12.dp * refractScale).coerceIn(6.dp, 26.dp),
+                    refractionAmount = (22.dp * refractScale).coerceIn(10.dp, 46.dp),
+                    depthEffect = true,
+                    chromaticAberration = config.fullLiquidGlass,
+                    highlightIntensity = if (config.outlines) highlightIntensity else 0f,
+                )
+            } else {
+                modifier
+                    .clip(shape)
+                    .liquidGlassRim(
+                        shape = shape,
+                        config = config,
+                        darkTheme = darkTheme,
+                        intensity = highlightIntensity,
+                    )
+            },
     ) {
-        LiquidGlassSampledBackdrop(
-            shape = shape,
-            cornerRadius = cornerRadius,
-            config = config,
-            darkTheme = darkTheme,
-            tintOverride = tintOverride,
-            refractionDepth = refractionDepth,
-            rimIntensity = if (config.outlines) highlightIntensity else 0f,
-            modifier = Modifier.matchParentSize(),
-            fallbackContent = backdropContent,
-        )
+        if (backdropHost == null) {
+            LiquidGlassSampledBackdrop(
+                shape = shape,
+                cornerRadius = cornerRadius,
+                config = config,
+                darkTheme = darkTheme,
+                backdropHost = null,
+                tintOverride = tintOverride,
+                refractionDepth = refractionDepth,
+                rimIntensity = if (config.outlines) highlightIntensity else 0f,
+                modifier = Modifier.matchParentSize(),
+                fallbackContent = backdropContent,
+            )
+        }
         content()
     }
 }
+
+/**
+ * Calibrated translucent surface tint for separate-window overlays (native dialogs, dropdown popups,
+ * modal bottom sheets) that cannot share the main window's [LayerBackdrop] directly.
+ */
+fun LiquidGlassConfig.overlayGlassColor(darkTheme: Boolean): Color =
+    if (darkTheme) {
+        val base = if (pureBlack) Color(0xFF0A0A0E) else Color(0xFF16161C)
+        base.copy(alpha = (0.78f - clarityFraction * 0.16f).coerceIn(0.58f, 0.84f))
+    } else {
+        Color(0xFFFAFAFC).copy(alpha = (0.88f - clarityFraction * 0.14f).coerceIn(0.70f, 0.92f))
+    }
 
 /**
  * Mornye-inspired paint-only press & drag deformation (`mornye_glass_press.dart`):
