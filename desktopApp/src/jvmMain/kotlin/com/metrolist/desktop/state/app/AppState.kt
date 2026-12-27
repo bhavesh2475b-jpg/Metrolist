@@ -60,21 +60,10 @@ object AppState {
     private val updateInitialization: Job =
         scope.launch {
             applyReleases(DesktopUpdateManager.cachedReleases())
-            if (Settings.shared.checkForUpdates &&
-                desktopUpdateCheckIsDue(Settings.shared.lastUpdateCheckAttemptTimestamp, System.currentTimeMillis())
-            ) {
-                checkForUpdates(notify = true)
-            }
         }
 
     init {
-        // Hourly keeps nightly users current while staying far below GitHub's unauthenticated rate limit.
-        scope.launch {
-            while (true) {
-                delay(1.hours)
-                if (Settings.shared.checkForUpdates) checkForUpdates(notify = true)
-            }
-        }
+        // App update channel is disabled for BTMix builds.
     }
 
     private suspend fun applyReleases(releases: List<GitHubDesktopRelease>) {

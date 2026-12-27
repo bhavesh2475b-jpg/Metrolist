@@ -904,8 +904,8 @@ internal fun InlineLyricsLine(
     val targetAlpha = if (isActive) 1f else unlitAlpha
     val targetTranslationAlpha = if (isActive) 0.5f else unlitAlpha
 
-    val staggerDurationMs = (750 + staggerDelayMs).toInt()
-    val scaleStaggerDurationMs = (800 + staggerDelayMs * 2).toInt()
+    val staggerDurationMs = (if (spicyLyricsActive) 560 else 750) + staggerDelayMs.toInt()
+    val scaleStaggerDurationMs = (if (spicyLyricsActive) 600 else 800) + (staggerDelayMs * 2).toInt()
     val spicyInactiveScale = Settings.shared.spicyLyricsInactiveScale.coerceIn(0.85f, 1.0f)
     val targetScale =
         if (isActive || !isAutoScrollEnabled || isSelectionMode) {

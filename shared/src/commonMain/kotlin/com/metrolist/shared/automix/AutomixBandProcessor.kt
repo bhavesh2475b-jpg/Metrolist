@@ -220,7 +220,8 @@ class AutomixBandProcessor(
         val safeRewindMax = rewindMaxSpeed.coerceIn(1.5f, 4.0f).toDouble()
         val rewindAccel = if (safeRewindMax > 3.0f) 0.000085 else 0.000045
 
-        val d1 = beatDelaySamples.coerceIn(1, maxEchoSamples / 3 - 1)
+        val maxD1 = max(1, maxEchoSamples / 3 - 1)
+        val d1 = beatDelaySamples.coerceIn(1, maxD1)
         val d2 = (d1 * 2).coerceAtMost(maxEchoSamples - 1)
         val d3 = (d1 * 3).coerceAtMost(maxEchoSamples - 1)
 
@@ -241,10 +242,11 @@ class AutomixBandProcessor(
                 loopBuffer
             }
         val minLoopLen = max(128, (sr * 0.05).toInt())
+        val maxLoopLen = max(minLoopLen, maxLoopSamples - 1)
         val loopLen =
             (beatDelaySamples * loopBeatFraction.coerceIn(0.0625f, 4f))
                 .roundToInt()
-                .coerceIn(minLoopLen, maxLoopSamples - 1)
+                .coerceIn(minLoopLen, maxLoopLen)
         val loopFadeLen = min(loopLen / 6, (sr * 0.006).toInt()).coerceAtLeast(16)
 
         if (targetLoopAmount <= 0.001f && currentLoopAmount <= 0.001f) {

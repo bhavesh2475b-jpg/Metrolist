@@ -906,8 +906,8 @@ class Settings(
     var androidStorageAuditLocation by preference(AndroidStorageAuditLocationKey, "")
     var androidLastTrackedPlaylistSync by preference(AndroidLastTrackedPlaylistSyncKey, 0L)
 
-    var checkForUpdates by preference(true)
-    var updateNotifications by preference(true)
+    var checkForUpdates by preference(false)
+    var updateNotifications by preference(false)
     var updateChannel by preference("")
 
     /** Android only: name of the update install method (SYSTEM, ROOT or SHIZUKU). */

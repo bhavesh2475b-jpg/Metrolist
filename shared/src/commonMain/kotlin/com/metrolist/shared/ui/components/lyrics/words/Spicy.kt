@@ -27,12 +27,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -41,10 +44,12 @@ import com.metrolist.shared.model.WordTimestamp
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.lyrics.LYRICS_LINE_HORIZONTAL_PADDING
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -60,31 +65,34 @@ private const val SPRING_SCALE_DAMPING = 0.64f
 private const val SPRING_SCALE_FREQ = 0.88f
 private const val SPRING_GLOW_DAMPING = 0.56f
 private const val SPRING_GLOW_FREQ = 1.18f
-private const val SPRING_LIFT_PEAK_EM = -0.048f
-private const val SPRING_IDLE_Y_EM = 0.01f
+private const val SPRING_LIFT_PEAK_EM = -0.052f
+private const val SPRING_IDLE_Y_EM = 0.012f
 private const val SPRING_SWIPE_EDGE = 0.24f
-private const val SPRING_GLOW_ALPHA = 0.72f
-private const val SPRING_PEAK_SCALE = 1.045f
-private const val SPRING_EMPHASIS_SCALE = 1.11f
+private const val SPRING_GLOW_ALPHA = 0.78f
+private const val SPRING_PEAK_SCALE = 1.05f
+private const val SPRING_EMPHASIS_SCALE = 1.12f
+private const val SPRING_TILT_DEG = 1.6f
 
 private const val BLOOM_Y_DAMPING = 0.52f
 private const val BLOOM_Y_FREQ = 1.15f
 private const val BLOOM_SCALE_DAMPING = 0.80f
 private const val BLOOM_SCALE_FREQ = 0.92f
-private const val BLOOM_LIFT_PEAK_EM = -0.033f
+private const val BLOOM_LIFT_PEAK_EM = -0.036f
 private const val BLOOM_IDLE_Y_EM = 0.01f
-private const val BLOOM_SWIPE_EDGE = 0.42f
-private const val BLOOM_GLOW_ALPHA = 0.36f
-private const val BLOOM_PEAK_SCALE = 1.032f
-private const val BLOOM_EMPHASIS_SCALE = 1.07f
+private const val BLOOM_SWIPE_EDGE = 0.44f
+private const val BLOOM_GLOW_ALPHA = 0.42f
+private const val BLOOM_PEAK_SCALE = 1.036f
+private const val BLOOM_EMPHASIS_SCALE = 1.075f
+private const val BLOOM_TILT_DEG = 0.75f
 
-private const val EMPHASIS_MIN_MS = 500f
-private const val GLOW_HOLD_MIN_MS = 380f
-private const val GLOW_MAX_DURATION_MS = 1800f
-private const val SPRING_SETTLE_MS = 780f
+private const val EMPHASIS_MIN_MS = 480f
+private const val BREATHE_MIN_MS = 700f
+private const val GLOW_HOLD_MIN_MS = 360f
+private const val GLOW_MAX_DURATION_MS = 1900f
+private const val SPRING_SETTLE_MS = 820f
 private const val FINISH_MS = 180f
-private const val FADE_OUT_MS = 450f
-private const val LINE_SYNC_FADE_MS = 300f
+private const val FADE_OUT_MS = 440f
+private const val LINE_SYNC_FADE_MS = 280f
 private const val LETTER_WAVE_SPREAD = 0.55f
 
 private const val KIND_NONE = 0
@@ -102,11 +110,11 @@ private fun dampedSpring(
     damping: Float,
     frequency: Float,
 ): Float {
-    if (elapsedSec <= 0f) return 0f
+    if (elapsedSec <= 0f || !elapsedSec.isFinite()) return 0f
     val zeta = damping.coerceIn(0.05f, 0.98f)
     val omega = (2.0 * PI * frequency).toFloat()
-    val omegaD = omega * sqrt(1f - zeta * zeta)
-    val decay = exp(-zeta * omega * elapsedSec)
+    val omegaD = omega * sqrt((1f - zeta * zeta).coerceAtLeast(0.001f))
+    val decay = exp((-zeta * omega * elapsedSec).coerceAtLeast(-20f))
     return 1f - decay * (cos(omegaD * elapsedSec) + (zeta * omega / omegaD) * sin(omegaD * elapsedSec))
 }
 
@@ -119,6 +127,24 @@ private fun spicyGlowEnvelope(progress: Float): Float =
         else -> (1f - (progress - 0.60f) / 0.40f).coerceIn(0f, 1f)
     }
 
+private class SpicyShadowCache {
+    private var lastColor = Color.Unspecified
+    private var lastBlurBucket = -1
+    private var cached: Shadow = LyricsClearShadow
+
+    fun get(
+        color: Color,
+        blurPx: Float,
+    ): Shadow {
+        val bucket = (blurPx * 2f).roundToInt().coerceAtLeast(0)
+        if (color == lastColor && bucket == lastBlurBucket) return cached
+        lastColor = color
+        lastBlurBucket = bucket
+        cached = Shadow(color = color, offset = Offset.Zero, blurRadius = bucket * 0.5f)
+        return cached
+    }
+}
+
 private class SpicyClusterStatics(
     n: Int,
 ) {
@@ -127,10 +153,15 @@ private class SpicyClusterStatics(
     val endMs = FloatArray(n)
     val durMs = FloatArray(n)
     val letterDelayMs = FloatArray(n)
+    val tiltSign = FloatArray(n)
     val emphasise = BooleanArray(n)
+    val breathe = BooleanArray(n)
     val hasGlow = BooleanArray(n)
     val glowDurMs = FloatArray(n)
     val lineSynced = BooleanArray(n)
+    val widths = FloatArray(n)
+    val heights = FloatArray(n)
+    val pivotYs = FloatArray(n)
     var hasAnyGlow = false
     var lineStartMs = Long.MAX_VALUE
     var lineEndMs = 0L
@@ -155,13 +186,16 @@ private fun buildSpicyStatics(
     val countBySyl = IntArray(alignedSyllables.size)
     for (i in 0 until n) {
         val vc = clusters[i]
+        out.widths[i] = vc.width
+        val h =
+            vc.subLayout.size.height
+                .toFloat()
+        out.heights[i] = h
+        out.pivotYs[i] = h * 0.66f
         val s = vc.syllableIndex
-        val text =
-            formattedMainText.substring(
-                vc.start.coerceIn(0, formattedMainText.length),
-                vc.end.coerceIn(0, formattedMainText.length),
-            )
-        if (s < 0 || s >= alignedSyllables.size || text.isBlank()) {
+        val safeStart = vc.start.coerceIn(0, formattedMainText.length)
+        val safeEnd = vc.end.coerceIn(safeStart, formattedMainText.length)
+        if (s < 0 || s >= alignedSyllables.size || formattedMainText.substring(safeStart, safeEnd).isBlank()) {
             out.kind[i] = KIND_NONE
             continue
         }
@@ -206,15 +240,19 @@ private fun buildSpicyStatics(
                 } else {
                     0f
                 }
+            out.tiltSign[i] = if (idxInSyl % 2 == 0) -1f else 1f
+        } else {
+            out.tiltSign[i] = if (i % 2 == 0) -0.5f else 0.5f
         }
 
         val isEmphasised = !first.isLineTimed && durMs >= EMPHASIS_MIN_MS
         out.emphasise[i] = isEmphasised
+        out.breathe[i] = !first.isLineTimed && durMs >= BREATHE_MIN_MS
 
         val eligibleForGlow = !first.isLineTimed && durMs >= GLOW_HOLD_MIN_MS
         out.hasGlow[i] = eligibleForGlow
         if (eligibleForGlow) {
-            out.glowDurMs[i] = (durMs * 1.25f).coerceIn(GLOW_HOLD_MIN_MS, GLOW_MAX_DURATION_MS)
+            out.glowDurMs[i] = (durMs * 1.28f).coerceIn(GLOW_HOLD_MIN_MS, GLOW_MAX_DURATION_MS)
             out.hasAnyGlow = true
         }
 
@@ -250,7 +288,7 @@ internal fun SpicyWordAnimation(
 ) {
     val latestPosition by rememberUpdatedState(positionProvider)
     val density = LocalDensity.current
-    val fontSizePx = remember(lyricStyle, density) { with(density) { lyricStyle.fontSize.toPx() } }
+    val fontSizePx = remember(lyricStyle, density) { with(density) { lyricStyle.fontSize.toPx() }.coerceAtLeast(1f) }
     val gradientWidth = fontSizePx * 0.45f
     val extraPaddingPx = minOf(fontSizePx * 0.45f, with(density) { LYRICS_LINE_HORIZONTAL_PADDING.toPx() })
     val isBloom = Settings.shared.spicyLyricsStyle.equals(SPICY_STYLE_BLOOM, ignoreCase = true)
@@ -421,14 +459,17 @@ internal fun SpicyWordAnimation(
         val litColorCache = remember { ColorAlphaCache() }
         val unlitColorCache = remember { ColorAlphaCache() }
         val glowColorCache = remember { ColorAlphaCache() }
+        val shadowCache = remember { SpicyShadowCache() }
         val glowLayerPaint = remember { Paint() }
         val pastBrushCache = remember { SolidColorCache() }
         val romanPastBrushCache = remember { SolidColorCache() }
         val unlitBrushCache = remember { SolidColorCache() }
         val inactiveBrushCache = remember { SolidColorCache() }
+        // Reusable 2-slot list avoids allocating a List<Color> per cluster per frame.
+        val edgeColors = remember { ArrayList<Color>(2).apply { add(Color.White); add(Color.Transparent) } }
 
         val n = clusters.size
-        val effectiveEndMs = adjustedEndTimeMs ?: spicyStatics.lineEndMs
+        val effectiveEndMs = max(spicyStatics.lineStartMs, adjustedEndTimeMs ?: spicyStatics.lineEndMs)
         val yDamping = if (isBloom) BLOOM_Y_DAMPING else SPRING_Y_DAMPING
         val yFreq = if (isBloom) BLOOM_Y_FREQ else SPRING_Y_FREQ
         val scaleDamping = if (isBloom) BLOOM_SCALE_DAMPING else SPRING_SCALE_DAMPING
@@ -439,7 +480,9 @@ internal fun SpicyWordAnimation(
         val baseGlowAlpha = (if (isBloom) BLOOM_GLOW_ALPHA else SPRING_GLOW_ALPHA) * glowIntensity
         val standardPeakScale = if (isBloom) BLOOM_PEAK_SCALE else SPRING_PEAK_SCALE
         val emphasisPeakScale = if (isBloom) BLOOM_EMPHASIS_SCALE else SPRING_EMPHASIS_SCALE
-        val glowMaxBlurPx = fontSizePx * if (isBloom) 0.56f else 0.64f
+        val maxTiltDeg = if (isBloom) BLOOM_TILT_DEG else SPRING_TILT_DEG
+        val glowMaxBlurPx = fontSizePx * if (isBloom) 0.58f else 0.68f
+        val lineSpanMs = (effectiveEndMs - spicyStatics.lineStartMs).coerceAtLeast(1L).toFloat()
 
         Canvas(
             modifier =
@@ -457,6 +500,8 @@ internal fun SpicyWordAnimation(
             val wallMs = frameWallTimeMs
             val litColor = litColorCache.get(expressiveAccent, 1f)
             val litTransparent = litColor.copy(alpha = 0f)
+            edgeColors[0] = litColor
+            edgeColors[1] = litTransparent
             val unlitColor = unlitColorCache.get(expressiveAccent, focusedAlpha())
             val pastBrush = pastBrushCache.get(litColor)
             val unlitBrush = unlitBrushCache.get(unlitColor)
@@ -481,8 +526,8 @@ internal fun SpicyWordAnimation(
                 val speed = Settings.shared.playbackSpeed.coerceAtLeast(0.1f)
                 val elapsed = (wallMs - runtime.exitWall).toFloat().coerceAtLeast(0f)
                 val curPos = latestPosition()
-                val maxExpectedPos = runtime.exitPos + (if (isPlaying) (elapsed * speed).toLong() else 0L) + 500L
-                if (curPos < runtime.lastPos - 80L || curPos > maxExpectedPos) {
+                val maxExpectedPos = runtime.exitPos + (if (isPlaying) (elapsed * speed).toLong() else 0L) + 400L
+                if (abs(curPos - runtime.lastPos) > 400L && curPos < runtime.lastPos || curPos > maxExpectedPos) {
                     runtime.hadActive = false
                 } else {
                     val exitPos = runtime.exitPos
@@ -524,6 +569,13 @@ internal fun SpicyWordAnimation(
                 }
             val baseBrush = if (mode == 0) inactiveBrushCache.get(baseColor) else unlitBrush
             val drawGlowPass = mode == 1 && spicyStatics.hasAnyGlow && baseGlowAlpha > 0.01f
+            // In Bloom mode, track a continuous line-wide sweep fraction for silky feathered fills across syllables.
+            val bloomGlobalProgress =
+                if (isBloom && mode >= 1) {
+                    ((pos - spicyStatics.lineStartMs).toFloat() / lineSpanMs).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
 
             for (pass in 0..2) {
                 if (pass > 0 && mode == 0) continue
@@ -547,10 +599,8 @@ internal fun SpicyWordAnimation(
                 for (i in 0 until n) {
                     if (spicyStatics.kind[i] == KIND_NONE) continue
                     val vc = clusters[i]
-                    val w = vc.width
-                    val h =
-                        vc.subLayout.size.height
-                            .toFloat()
+                    val w = spicyStatics.widths[i]
+                    val pivotY = spicyStatics.pivotYs[i]
                     val rtl = statics.isRtlLine[i]
 
                     val elapsed = pos - spicyStatics.startMs[i]
@@ -567,6 +617,7 @@ internal fun SpicyWordAnimation(
 
                     var ty = idleYEm * fontSizePx
                     var clusterScale = if (mode == 0) 1f else inactiveScale
+                    var tiltDeg = 0f
                     var glowStrength = 0f
                     var glowBlur = 0f
 
@@ -576,8 +627,8 @@ internal fun SpicyWordAnimation(
                             val sec = fxElapsed / 1000f
                             val ySpring = dampedSpring(sec, yDamping, yFreq)
                             val liftTarget = liftPeakEm * fontSizePx
-                            val settleY = if (isBloom) liftTarget * 0.65f else liftTarget * 0.25f
-                            val postEase = ((fxElapsed - 220f) / 560f).coerceIn(0f, 1f)
+                            val settleY = if (isBloom) liftTarget * 0.62f else liftTarget * 0.24f
+                            val postEase = ((fxElapsed - 220f) / 580f).coerceIn(0f, 1f)
                             val blendedLift = liftTarget + (settleY - liftTarget) * postEase
                             ty = (idleYEm * fontSizePx) + (blendedLift - idleYEm * fontSizePx) * ySpring
 
@@ -586,7 +637,17 @@ internal fun SpicyWordAnimation(
                             val decay = exp(-sec * 2.2f)
                             val pulseScale = inactiveScale + (1f - inactiveScale) * sSpring.coerceIn(0f, 1.35f)
                             val swellBonus = (peakScale - 1f) * sin((sec * 4.5f).coerceIn(0f, PI.toFloat())) * decay
-                            clusterScale = (pulseScale + swellBonus).coerceIn(inactiveScale * 0.96f, 1.20f)
+                            val breatheBonus =
+                                if (spicyStatics.breathe[i] && fxElapsed < spicyStatics.durMs[i]) {
+                                    0.024f * sin(sec * 5.2f) * (1f - (fxElapsed / spicyStatics.durMs[i]).coerceIn(0f, 1f))
+                                } else {
+                                    0f
+                                }
+                            clusterScale = (pulseScale + swellBonus + breatheBonus).coerceIn(inactiveScale * 0.96f, 1.22f)
+
+                            if (spicyStatics.emphasise[i]) {
+                                tiltDeg = spicyStatics.tiltSign[i] * maxTiltDeg * sin((sec * 4.8f).coerceIn(0f, PI.toFloat())) * decay
+                            }
                         }
 
                         if (pass == 1 && spicyStatics.hasGlow[i] && fxElapsed > 0f) {
@@ -596,7 +657,7 @@ internal fun SpicyWordAnimation(
                                 val gEnv = spicyGlowEnvelope(gProg)
                                 val gSpring = dampedSpring(fxElapsed / 1000f, SPRING_GLOW_DAMPING, SPRING_GLOW_FREQ)
                                 glowStrength = (gEnv * gSpring.coerceIn(0f, 1.2f)).coerceIn(0f, 1f) * fadeOpacity
-                                glowBlur = fontSizePx * (if (isBloom) 0.22f + 0.30f * gEnv else 0.26f + 0.38f * gEnv)
+                                glowBlur = fontSizePx * (if (isBloom) 0.22f + 0.34f * gEnv else 0.28f + 0.40f * gEnv)
                             }
                         }
                     }
@@ -604,67 +665,81 @@ internal fun SpicyWordAnimation(
                     if (pass == 1 && glowStrength <= 0.01f) continue
                     if (pass == 2 && litOpacity <= 0.001f) continue
 
+                    val effectiveProgress =
+                        if (isBloom && !isLineTimed) {
+                            val localStartFrac = ((spicyStatics.startMs[i] - spicyStatics.lineStartMs) / lineSpanMs).coerceIn(0f, 0.99f)
+                            val localEndFrac = ((spicyStatics.endMs[i] - spicyStatics.lineStartMs) / lineSpanMs).coerceIn(localStartFrac + 0.01f, 1f)
+                            val spanProgress = ((bloomGlobalProgress - localStartFrac) / (localEndFrac - localStartFrac)).coerceIn(0f, 1f)
+                            max(rawProgress * 0.72f + spanProgress * 0.28f, rawProgress * 0.85f)
+                        } else {
+                            rawProgress
+                        }
                     val edgeStartFrac =
                         if (isLineTimed) {
                             if (elapsed >= 0f) 1f + swipeEdge else -swipeEdge
                         } else {
-                            rawProgress * (1f + swipeEdge) - swipeEdge
+                            effectiveProgress * (1f + swipeEdge) - swipeEdge
                         }
                     val fullyLit = edgeStartFrac >= 1f
                     if (pass == 2 && edgeStartFrac + swipeEdge <= 0f) continue
 
                     val posX = statics.baseX[i] + extraPaddingPx
-                    val posY = statics.baseY[i] + extraPaddingPx
+                    val posY = statics.baseY[i] + extraPaddingPx + ty
 
-                    withTransform({
-                        translate(left = posX, top = posY + ty)
-                        if (clusterScale != 1f) {
-                            scale(clusterScale, clusterScale, Offset(w / 2f, h * 0.65f))
-                        }
-                    }) {
-                        when (pass) {
-                            0 -> {
-                                drawText(
-                                    textLayoutResult = vc.subLayout,
-                                    brush = baseBrush,
-                                    shadow = LyricsClearShadow,
-                                )
+                    val needsTransform = abs(clusterScale - 1f) > 0.001f || abs(tiltDeg) > 0.05f
+                    if (!needsTransform) {
+                        val offset = Offset(posX, posY)
+                        drawSpicyClusterPass(
+                            pass = pass,
+                            layout = vc.subLayout,
+                            offset = offset,
+                            w = w,
+                            rtl = rtl,
+                            edgeStartFrac = edgeStartFrac,
+                            swipeEdge = swipeEdge,
+                            fullyLit = fullyLit,
+                            baseBrush = baseBrush,
+                            pastBrush = pastBrush,
+                            edgeColors = edgeColors,
+                            litOpacity = litOpacity,
+                            expressiveAccent = expressiveAccent,
+                            glowStrength = glowStrength,
+                            glowBlur = glowBlur,
+                            emphasise = spicyStatics.emphasise[i],
+                            glowColorCache = glowColorCache,
+                            shadowCache = shadowCache,
+                        )
+                    } else {
+                        withTransform({
+                            translate(left = posX, top = posY)
+                            val pivot = Offset(w * 0.5f, pivotY)
+                            if (abs(tiltDeg) > 0.05f) {
+                                rotate(degrees = tiltDeg, pivot = pivot)
                             }
-
-                            1 -> {
-                                drawText(
-                                    textLayoutResult = vc.subLayout,
-                                    brush = SpicyGlowFillBrush,
-                                    shadow =
-                                        Shadow(
-                                            color = glowColorCache.get(expressiveAccent, glowStrength),
-                                            offset = Offset.Zero,
-                                            blurRadius = glowBlur,
-                                        ),
-                                )
+                            if (abs(clusterScale - 1f) > 0.001f) {
+                                scale(clusterScale, clusterScale, pivot)
                             }
-
-                            else -> {
-                                val x0 = edgeStartFrac * w
-                                val x1 = (edgeStartFrac + swipeEdge) * w
-                                val gradStart = if (rtl) w - x0 else x0
-                                val gradEnd = if (rtl) w - x1 else max(x1, x0 + 0.01f)
-                                drawText(
-                                    textLayoutResult = vc.subLayout,
-                                    brush =
-                                        if (fullyLit) {
-                                            pastBrush
-                                        } else {
-                                            Brush.horizontalGradient(
-                                                colors = listOf(litColor, litTransparent),
-                                                startX = gradStart,
-                                                endX = gradEnd,
-                                            )
-                                        },
-                                    alpha = litOpacity,
-                                    shadow = LyricsClearShadow,
-                                )
-                            }
+                        }) {
+                            drawSpicyClusterPass(
+                                pass = pass,
+                                layout = vc.subLayout,
+                                offset = Offset.Zero,
+                                w = w,
+                                rtl = rtl,
+                                edgeStartFrac = edgeStartFrac,
+                                swipeEdge = swipeEdge,
+                                fullyLit = fullyLit,
+                                baseBrush = baseBrush,
+                                pastBrush = pastBrush,
+                                edgeColors = edgeColors,
+                                litOpacity = litOpacity,
+                                expressiveAccent = expressiveAccent,
+                                glowStrength = glowStrength,
+                                glowBlur = glowBlur,
+                                emphasise = spicyStatics.emphasise[i],
+                                glowColorCache = glowColorCache,
+                                shadowCache = shadowCache,
+                            )
                         }
                     }
                 }
@@ -751,6 +826,81 @@ internal fun SpicyWordAnimation(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun DrawScope.drawSpicyClusterPass(
+    pass: Int,
+    layout: TextLayoutResult,
+    offset: Offset,
+    w: Float,
+    rtl: Boolean,
+    edgeStartFrac: Float,
+    swipeEdge: Float,
+    fullyLit: Boolean,
+    baseBrush: Brush,
+    pastBrush: Brush,
+    edgeColors: List<Color>,
+    litOpacity: Float,
+    expressiveAccent: Color,
+    glowStrength: Float,
+    glowBlur: Float,
+    emphasise: Boolean,
+    glowColorCache: ColorAlphaCache,
+    shadowCache: SpicyShadowCache,
+) {
+    when (pass) {
+        0 -> {
+            drawText(
+                textLayoutResult = layout,
+                topLeft = offset,
+                brush = baseBrush,
+                shadow = LyricsClearShadow,
+            )
+        }
+
+        1 -> {
+            val glowColor = glowColorCache.get(expressiveAccent, glowStrength)
+            drawText(
+                textLayoutResult = layout,
+                topLeft = offset,
+                brush = SpicyGlowFillBrush,
+                shadow = shadowCache.get(glowColor, glowBlur),
+            )
+            if (emphasise && glowStrength > 0.35f) {
+                // Crisp inner halo adds depth on sustained emphasis syllables.
+                val coreColor = glowColorCache.get(expressiveAccent, glowStrength * 0.65f)
+                drawText(
+                    textLayoutResult = layout,
+                    topLeft = offset,
+                    brush = SpicyGlowFillBrush,
+                    shadow = shadowCache.get(coreColor, glowBlur * 0.42f),
+                )
+            }
+        }
+
+        else -> {
+            val x0 = edgeStartFrac * w
+            val x1 = (edgeStartFrac + swipeEdge) * w
+            val gradStart = (if (rtl) w - x0 else x0) + offset.x
+            val gradEnd = (if (rtl) w - x1 else max(x1, x0 + 0.01f)) + offset.x
+            drawText(
+                textLayoutResult = layout,
+                topLeft = offset,
+                brush =
+                    if (fullyLit) {
+                        pastBrush
+                    } else {
+                        Brush.horizontalGradient(
+                            colors = edgeColors,
+                            startX = gradStart,
+                            endX = gradEnd,
+                        )
+                    },
+                alpha = litOpacity,
+                shadow = LyricsClearShadow,
+            )
         }
     }
 }

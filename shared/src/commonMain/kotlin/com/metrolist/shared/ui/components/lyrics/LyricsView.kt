@@ -12,6 +12,8 @@ package com.metrolist.shared.ui.components.lyrics
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1188,22 +1190,24 @@ fun LyricsView(
                 Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        if (showSpicyAmbientGlow) {
+                        if (showSpicyAmbientGlow && size.width > 0f && size.height > 0f) {
                             val center = Offset(size.width * 0.5f, anchorY.coerceIn(0f, size.height))
                             val radius = maxOf(size.width, size.height) * 0.58f
-                            drawRect(
-                                brush =
-                                    Brush.radialGradient(
-                                        colors =
-                                            listOf(
-                                                textColor.copy(alpha = 0.085f),
-                                                textColor.copy(alpha = 0.03f),
-                                                Color.Transparent,
-                                            ),
-                                        center = center,
-                                        radius = radius,
-                                    ),
-                            )
+                            if (radius > 1f) {
+                                drawRect(
+                                    brush =
+                                        Brush.radialGradient(
+                                            colors =
+                                                listOf(
+                                                    textColor.copy(alpha = 0.085f),
+                                                    textColor.copy(alpha = 0.03f),
+                                                    Color.Transparent,
+                                                ),
+                                            center = center,
+                                            radius = radius,
+                                        ),
+                                )
+                            }
                         }
                     }.clipToBounds()
                     .lyricsTextSizePinch(!isSelectionMode && lyrics.isNotEmpty()),
@@ -1399,6 +1403,31 @@ fun LyricsView(
                                         )
                                     }
                                     val flip = remember(itemKey) { LyricsItemFlip() }
+                                    val targetPastFade =
+                                        if (spicyLyricsActive &&
+                                            Settings.shared.spicyLyricsFadePastLines &&
+                                            isAutoScrollEnabled &&
+                                            !isManualScrolling.value &&
+                                            !isSelectionMode &&
+                                            listItem is LyricsListItem.Line &&
+                                            highlightedLineIndices.isNotEmpty()
+                                        ) {
+                                            val firstActive = highlightedLineIndices.minOrNull() ?: Int.MAX_VALUE
+                                            val linesBehind = firstActive - listItem.index
+                                            when {
+                                                linesBehind <= 0 -> 1f
+                                                linesBehind == 1 -> 0.28f
+                                                linesBehind == 2 -> 0.10f
+                                                else -> 0f
+                                            }
+                                        } else {
+                                            1f
+                                        }
+                                    val animatedPastFade by animateFloatAsState(
+                                        targetValue = targetPastFade,
+                                        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+                                        label = "spicyPastLineFade",
+                                    )
                                     Box(
                                         modifier =
                                             Modifier
@@ -1422,28 +1451,8 @@ fun LyricsView(
                                                 }.graphicsLayer {
                                                     val isActiveLine =
                                                         listItem is LyricsListItem.Line && listItem.index in highlightedLineIndices
-                                                    val pastFade =
-                                                        if (spicyLyricsActive &&
-                                                            Settings.shared.spicyLyricsFadePastLines &&
-                                                            isAutoScrollEnabled &&
-                                                            !isManualScrolling.value &&
-                                                            !isSelectionMode &&
-                                                            listItem is LyricsListItem.Line &&
-                                                            highlightedLineIndices.isNotEmpty()
-                                                        ) {
-                                                            val firstActive = highlightedLineIndices.minOrNull() ?: Int.MAX_VALUE
-                                                            val linesBehind = firstActive - listItem.index
-                                                            when {
-                                                                linesBehind <= 0 -> 1f
-                                                                linesBehind == 1 -> 0.28f
-                                                                linesBehind == 2 -> 0.10f
-                                                                else -> 0f
-                                                            }
-                                                        } else {
-                                                            1f
-                                                        }
                                                     alpha =
-                                                        (if (isSelectionMode || isActiveLine) 1f else itemAlpha.value) * pastFade
+                                                        (if (isSelectionMode || isActiveLine) 1f else itemAlpha.value) * animatedPastFade
                                                     translationY =
                                                         if (isSelectionMode) {
                                                             0f

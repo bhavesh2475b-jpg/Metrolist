@@ -1496,7 +1496,8 @@ object AutomixEngine {
         val requestedStart = (windowStartSeconds / frameSeconds).roundToInt()
         // Captured profiles cover playback progress from the start of the track; use the latest available
         // window when the planned transition region has not been decoded yet instead of a 1-frame tail slice.
-        val startIdx = requestedStart.coerceIn(0, onset.size - windowFrames)
+        val maxStartIdx = max(0, onset.size - windowFrames)
+        val startIdx = requestedStart.coerceIn(0, maxStartIdx)
         val endIdx = (startIdx + windowFrames).coerceAtMost(onset.size)
         val slice = onset.copyOfRange(startIdx, endIdx)
         val floorVal = percentile(slice.map { it.toDouble() }, 65.0)
@@ -2352,7 +2353,8 @@ object AutomixEngine {
 
         val rawTransitionSec = transitionBeats * (60.0 / planOutBpm)
         val maxAllowedSec = min(outDuration * 0.45, inDuration * 0.45).coerceAtLeast(1.0)
-        val transitionDuration = rawTransitionSec.coerceIn(1.0, min(MAX_TRANSITION_DURATION_SECONDS, maxAllowedSec))
+        val upperTransition = min(MAX_TRANSITION_DURATION_SECONDS, maxAllowedSec).coerceAtLeast(1.0)
+        val transitionDuration = rawTransitionSec.coerceIn(1.0, upperTransition)
         val outStart = (outCue.snappedSeconds - transitionDuration).coerceIn(0.0, max(0.0, outDuration - transitionDuration))
         val inStart = (inCue.snappedSeconds - transitionDuration * 0.5).coerceIn(0.0, max(0.0, inDuration - transitionDuration))
         val beatLocked = isBeatLockedMode(selectedMode)

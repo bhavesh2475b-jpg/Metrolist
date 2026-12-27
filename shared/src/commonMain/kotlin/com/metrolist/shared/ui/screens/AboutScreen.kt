@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -79,6 +80,9 @@ import com.metrolist.shared.generated.resources.app_name
 import com.metrolist.shared.generated.resources.back
 import com.metrolist.shared.generated.resources.build_type_debug
 import com.metrolist.shared.generated.resources.build_type_release
+import com.metrolist.shared.generated.resources.credits_btmix_creator
+import com.metrolist.shared.generated.resources.credits_btmix_creator_name
+import com.metrolist.shared.generated.resources.credits_btmix_creator_section
 import com.metrolist.shared.generated.resources.devmode_already_active
 import com.metrolist.shared.generated.resources.devtools_enabled
 import com.metrolist.shared.generated.resources.metro_easter_egg_disabled
@@ -236,6 +240,8 @@ fun AboutScreen(
                 text = text,
                 onOpenLink = openCommunityLink,
             )
+
+            BtmixCreatorSection(colorScheme = colorScheme)
 
             CollaboratorsList(
                 contributors = listOf(AboutContributors.lead),
@@ -537,6 +543,63 @@ private fun CollaboratorsList(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BtmixCreatorSection(colorScheme: ColorScheme) {
+    val creatorName = stringResource(Res.string.credits_btmix_creator_name)
+    val monogram = creatorName.firstOrNull()?.uppercaseChar()?.toString() ?: "B"
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(Res.string.credits_btmix_creator_section),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = colorScheme.primary,
+            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp).semantics { heading() },
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = colorScheme.surfaceContainer,
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    modifier = Modifier.size(64.dp),
+                    shape = MaterialShapes.Cookie9Sided.toPolygonShape(),
+                    color = colorScheme.primaryContainer,
+                    contentColor = colorScheme.onPrimaryContainer,
+                    tonalElevation = 4.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = monogram,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = creatorName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(Res.string.credits_btmix_creator),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
