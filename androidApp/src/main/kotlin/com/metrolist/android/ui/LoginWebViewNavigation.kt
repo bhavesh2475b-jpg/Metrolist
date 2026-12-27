@@ -28,7 +28,8 @@ internal fun isTrustedLoginUrl(
         }
 
         "spotify.com", "deezer.com", "tidal.com" -> {
-            host in setOf("accounts.google.com", "appleid.apple.com", "account.apple.com", "www.facebook.com", "m.facebook.com")
+            host in SPOTIFY_DEEZER_TIDAL_AUTH_HOSTS ||
+                (root == "spotify.com" && REGIONAL_GOOGLE_ACCOUNTS.matches(host))
         }
 
         else -> {
@@ -44,5 +45,19 @@ internal fun openExternalLoginUrl(
     if (runCatching { Url(url).protocol.name }.getOrNull() != "https") return
     context.startActivitySafely(Intent(Intent.ACTION_VIEW, url.toUri()))
 }
+
+private val SPOTIFY_DEEZER_TIDAL_AUTH_HOSTS =
+    setOf(
+        "accounts.google.com",
+        "gds.google.com",
+        "accounts.youtube.com",
+        "www.google.com",
+        "recaptcha.net",
+        "www.recaptcha.net",
+        "appleid.apple.com",
+        "account.apple.com",
+        "www.facebook.com",
+        "m.facebook.com",
+    )
 
 private val REGIONAL_GOOGLE_ACCOUNTS = Regex("""accounts\.google\.(com?\.)?[a-z]{2}""")

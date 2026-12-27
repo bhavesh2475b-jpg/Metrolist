@@ -6,6 +6,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -83,19 +84,18 @@ fun SpotifyLoginScreen(
     var submittedCookie by remember { mutableStateOf<String?>(null) }
 
     fun submitCookieIfAvailable() {
-        val cookie = spotifySessionCookie(CookieManager.getInstance().getCookie(SPOTIFY_OPEN_URL)) ?: return
+        val cookie = readSpotifySessionCookie() ?: return
         if (cookie == submittedCookie) return
         submittedCookie = cookie
+        webView?.stopLoading()
         Timber.tag(TAG).i("Spotify WebView session cookie detected")
         currentOnSessionCookie(cookie)
-        clearSpotifySessionCookie()
+        clearSpotifySessionCookies()
     }
 
     LaunchedEffect(webView, authenticationError) {
         if (webView == null || authenticationError != null) return@LaunchedEffect
-        awaitProviderCredentials {
-            spotifySessionCookie(CookieManager.getInstance().getCookie(SPOTIFY_OPEN_URL))
-        }
+        awaitProviderCredentials { readSpotifySessionCookie() }
         submitCookieIfAvailable()
     }
 
@@ -145,6 +145,7 @@ fun SpotifyLoginScreen(
                                         isPageLoading = true
                                         pageError = null
                                         url?.toUri()?.let { Timber.tag(TAG).d("Spotify WebView loading host=%s path=%s", it.host, it.path) }
+                                        submitCookieIfAvailable()
                                     }
 
                                     override fun onPageFinished(
@@ -152,7 +153,17 @@ fun SpotifyLoginScreen(
                                         url: String?,
                                     ) {
                                         isPageLoading = false
+                                        CookieManager.getInstance().flush()
                                         url?.toUri()?.let { Timber.tag(TAG).d("Spotify WebView loaded host=%s path=%s", it.host, it.path) }
+                                        submitCookieIfAvailable()
+                                    }
+
+                                    override fun doUpdateVisitedHistory(
+                                        view: WebView,
+                                        url: String?,
+                                        isReload: Boolean,
+                                    ) {
+                                        super.doUpdateVisitedHistory(view, url, isReload)
                                         submitCookieIfAvailable()
                                     }
 
@@ -175,25 +186,43 @@ fun SpotifyLoginScreen(
                                         view: WebView,
                                         request: WebResourceRequest,
                                     ): Boolean {
-                                        if (!request.isForMainFrame ||
-                                            isTrustedLoginUrl(request.url.toString(), "https://accounts.spotify.com")
-                                        ) {
+                                        if (!request.isForMainFrame) return false
+                                        val targetUrl = request.url.toString()
+                                        val scheme = request.url.scheme?.lowercase()
+                                        if (scheme == "spotify" || scheme == "intent") {
+                                            return true
+                                        }
+                                        if (isTrustedLoginUrl(targetUrl, SPOTIFY_ACCOUNTS_URL)) {
                                             return false
                                         }
-                                        openExternalLoginUrl(view.context, request.url.toString())
+                                        openExternalLoginUrl(view.context, targetUrl)
                                         return true
                                     }
                                 }
                             settings.apply {
                                 javaScriptEnabled = true
                                 domStorageEnabled = true
+                                javaScriptCanOpenWindowsAutomatically = true
+                                setSupportMultipleWindows(false)
                                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                 allowFileAccess = false
                                 allowContentAccess = false
                                 cacheMode = WebSettings.LOAD_DEFAULT
-                                userAgentString = WebSettings.getDefaultUserAgent(webViewContext)
+                                userAgentString = spotifyBrowserUserAgent(WebSettings.getDefaultUserAgent(webViewContext))
                             }
-                            webChromeClient = WebChromeClient()
+                            webChromeClient =
+                                object : WebChromeClient() {
+                                    override fun onPermissionRequest(request: PermissionRequest) {
+                                        val host = request.origin?.host?.lowercase().orEmpty()
+                                        val wantsProtectedMedia =
+                                            request.resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)
+                                        if (wantsProtectedMedia && (host == "spotify.com" || host.endsWith(".spotify.com"))) {
+                                            request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
+                                        } else {
+                                            request.deny()
+                                        }
+                                    }
+                                }
                             loadUrl(SPOTIFY_LOGIN_URL)
                         }
                     },
@@ -217,10 +246,17 @@ fun SpotifyLoginScreen(
                             )
                             Button(
                                 onClick = {
+                                    val hadAuthError = authenticationError != null
+                                    val currentUrl = webView?.url.orEmpty()
                                     submittedCookie = null
                                     pageError = null
                                     onClearAuthenticationError()
-                                    webView?.reload()
+                                    if (hadAuthError || currentUrl.isBlank() || currentUrl.contains("/error")) {
+                                        clearSpotifySessionCookies()
+                                        webView?.loadUrl(SPOTIFY_LOGIN_URL)
+                                    } else {
+                                        webView?.reload()
+                                    }
                                 },
                                 modifier = Modifier.padding(top = 16.dp),
                                 shapes = ButtonDefaults.shapes(),
@@ -233,7 +269,7 @@ fun SpotifyLoginScreen(
                                         submittedCookie = null
                                         pageError = null
                                         onClearAuthenticationError()
-                                        clearSpotifySessionCookie()
+                                        clearSpotifySessionCookies()
                                         webView?.loadUrl(SPOTIFY_LOGIN_URL)
                                     },
                                     modifier = Modifier.padding(top = 8.dp),
@@ -258,15 +294,51 @@ fun SpotifyLoginScreen(
     }
 }
 
-private fun clearSpotifySessionCookie() {
-    CookieManager.getInstance().apply {
-        setCookie(SPOTIFY_OPEN_URL, "sp_dc=; Max-Age=0; Path=/; Domain=.spotify.com; Secure")
-        flush()
+private fun readSpotifySessionCookie(flush: Boolean = false): String? {
+    val cookieManager = CookieManager.getInstance()
+    if (flush) cookieManager.flush()
+    for (url in SPOTIFY_COOKIE_URLS) {
+        spotifySessionCookie(cookieManager.getCookie(url))?.let { return it }
     }
-    Timber.tag(TAG).i("Cleared stale Spotify WebView session cookie")
+    return null
 }
 
+private fun clearSpotifySessionCookies() {
+    val cookieManager = CookieManager.getInstance()
+    val targets =
+        listOf(
+            SPOTIFY_OPEN_URL to ".spotify.com",
+            SPOTIFY_ACCOUNTS_URL to ".spotify.com",
+            SPOTIFY_ACCOUNTS_URL to "accounts.spotify.com",
+            SPOTIFY_OPEN_URL to "open.spotify.com",
+        )
+    for ((url, domain) in targets) {
+        for (name in SPOTIFY_AUTH_COOKIE_NAMES) {
+            cookieManager.setCookie(url, "$name=; Max-Age=0; Path=/; Domain=$domain; Secure")
+        }
+    }
+    cookieManager.flush()
+    Timber.tag(TAG).i("Cleared stale Spotify WebView session cookies")
+}
+
+// Strip Android WebView markers (; wv / Version/x.x) so Spotify and Google OAuth treat the login
+// session as standard mobile Chrome instead of failing with "Oops! Something went wrong" or disallowed_useragent.
+internal fun spotifyBrowserUserAgent(defaultUserAgent: String): String =
+    defaultUserAgent
+        .replace(WEBVIEW_TOKEN_REGEX, "")
+        .replace(VERSION_TOKEN_REGEX, "")
+        .replace(MULTI_SPACE_REGEX, " ")
+        .trim()
+
+private val WEBVIEW_TOKEN_REGEX = Regex(""";\s*wv\b""")
+private val VERSION_TOKEN_REGEX = Regex("""\bVersion/\d+(?:\.\d+)*\s*""")
+private val MULTI_SPACE_REGEX = Regex("""\s{2,}""")
+
 private const val TAG = "SpotifyImport"
+private const val SPOTIFY_ACCOUNTS_URL = "https://accounts.spotify.com/"
+private const val SPOTIFY_STATUS_URL = "https://accounts.spotify.com/status"
 private const val SPOTIFY_OPEN_URL = "https://open.spotify.com/"
+private val SPOTIFY_COOKIE_URLS = listOf(SPOTIFY_ACCOUNTS_URL, SPOTIFY_STATUS_URL, SPOTIFY_OPEN_URL)
+private val SPOTIFY_AUTH_COOKIE_NAMES = listOf("sp_dc", "sp_t", "sp_key", "sp_landing", "sp_landingref")
 private const val SPOTIFY_LOGIN_URL =
-    "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F"
+    "https://accounts.spotify.com/login?continue=https%3A%2F%2Faccounts.spotify.com%2Fstatus"
