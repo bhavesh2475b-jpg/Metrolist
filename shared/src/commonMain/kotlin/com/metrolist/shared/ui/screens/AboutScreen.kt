@@ -241,7 +241,10 @@ fun AboutScreen(
                 onOpenLink = openCommunityLink,
             )
 
-            BtmixCreatorSection(colorScheme = colorScheme)
+            BtmixCreatorSection(
+                colorScheme = colorScheme,
+                onClick = { openCommunityLink(aboutCommunityLinks.first()) },
+            )
 
             CollaboratorsList(
                 contributors = listOf(AboutContributors.lead),
@@ -550,7 +553,10 @@ private fun CollaboratorsList(
 }
 
 @Composable
-private fun BtmixCreatorSection(colorScheme: ColorScheme) {
+private fun BtmixCreatorSection(
+    colorScheme: ColorScheme,
+    onClick: () -> Unit,
+) {
     val creatorName = stringResource(Res.string.credits_btmix_creator_name)
     val monogram = creatorName.firstOrNull()?.uppercaseChar()?.toString() ?: "B"
     Column(Modifier.fillMaxWidth()) {
@@ -569,6 +575,7 @@ private fun BtmixCreatorSection(colorScheme: ColorScheme) {
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .clickable(role = Role.Button, onClick = onClick)
                         .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -601,6 +608,12 @@ private fun BtmixCreatorSection(colorScheme: ColorScheme) {
                         color = colorScheme.onSurfaceVariant,
                     )
                 }
+                Icon(
+                    imageVector = MetrolistIcons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
