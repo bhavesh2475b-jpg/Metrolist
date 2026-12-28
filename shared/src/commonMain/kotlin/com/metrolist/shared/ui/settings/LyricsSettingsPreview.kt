@@ -220,6 +220,7 @@ fun LyricsSettingsPreview(
                         Settings.shared.lyricsAnimationStyle,
                         Settings.shared.spicyLyricsEnabled,
                         Settings.shared.spicyLyricsStyle,
+                        Settings.shared.spicyLyricsHorizontalPadding,
                         if (useCurrentLyrics) songId else LYRICS_PREVIEW_VIDEO_ID,
                     ) {
                         LyricsView(

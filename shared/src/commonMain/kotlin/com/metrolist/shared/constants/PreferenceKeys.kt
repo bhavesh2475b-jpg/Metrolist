@@ -111,6 +111,7 @@ val SpicyLyricsInactiveScaleKey = "spicyLyricsInactiveScale"
 val SpicyLyricsBlurInactiveKey = "spicyLyricsBlurInactive"
 val SpicyLyricsDuetPaddingKey = "spicyLyricsDuetPadding"
 val SpicyLyricsDynamicGlowBgKey = "spicyLyricsDynamicGlowBg"
+val SpicyLyricsHorizontalPaddingKey = "spicyLyricsHorizontalPadding"
 
 val SliderTrackThicknessDpKey = "sliderTrackThicknessDp"
 val PlaybackSpeedKey = "playbackSpeed"

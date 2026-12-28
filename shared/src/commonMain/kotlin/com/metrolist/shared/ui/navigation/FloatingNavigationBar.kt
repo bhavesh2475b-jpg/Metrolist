@@ -151,9 +151,9 @@ private fun <T> LiquidGlassNavigationBar(
     val activeColor = MaterialTheme.colorScheme.primary
     val inactiveColor =
         if (darkTheme) {
-            Color.White.copy(alpha = 0.72f)
+            Color.White.copy(alpha = 0.82f)
         } else {
-            Color(0xFF1C1C1E).copy(alpha = 0.68f)
+            Color(0xFF16161A).copy(alpha = 0.78f)
         }
 
     Row(
@@ -198,6 +198,7 @@ private fun <T> LiquidGlassNavigationBar(
                             maxSwellDp = 3.dp,
                             maxLeanDp = 2.5.dp,
                             highlightAlpha = if (darkTheme) 0.14f else 0.22f,
+                            highlightShape = CircleShape,
                         ),
             ) {
                 if (parentBackdropHost == null) {
@@ -489,6 +490,7 @@ private fun <T> LiquidGlassNavigationBar(
                             maxSwellDp = 3.5.dp,
                             maxLeanDp = 3.dp,
                             highlightAlpha = if (darkTheme) 0.18f else 0.26f,
+                            highlightShape = CircleShape,
                         ).focusOutline(CircleShape)
                         .selectable(
                             selected = selected,

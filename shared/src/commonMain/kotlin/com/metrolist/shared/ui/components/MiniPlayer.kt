@@ -172,7 +172,7 @@ fun MiniPlayer(
         return
     }
     val liquidGlassConfig = LocalLiquidGlassConfig.current
-    if (Settings.shared.miniPlayerType == MiniPlayerType.MORNYE || liquidGlassConfig.isPlayerGlassActive) {
+    if (Settings.shared.miniPlayerType == MiniPlayerType.MORNYE || liquidGlassConfig.enabled) {
         MornyeLiquidGlassMiniPlayer(
             song = song,
             isPlaying = isPlaying,

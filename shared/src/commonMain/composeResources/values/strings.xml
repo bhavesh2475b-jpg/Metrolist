@@ -3416,6 +3416,12 @@
     <string name="spicy_lyrics_ambient_glow">Ambient glow background</string>
     <!-- Translators: Supporting text for ambient radial glow behind Spicy Lyrics. -->
     <string name="spicy_lyrics_ambient_glow_desc">Show a soft radial glow behind the active lyric line</string>
+    <!-- Translators: Slider label to adjust left and right side padding in Spicy Lyrics. -->
+    <string name="spicy_lyrics_horizontal_padding">Side padding</string>
+    <!-- Translators: Supporting text for left and right side padding slider in Spicy Lyrics. -->
+    <string name="spicy_lyrics_horizontal_padding_desc">Adjust left and right margins for Spicy Lyrics</string>
+    <!-- Translators: Value format in density-independent pixels for Spicy Lyrics side padding. -->
+    <string name="spicy_lyrics_padding_value">%1$d dp</string>
     <!-- Translators: Content description for the quick Spicy Lyrics toggle button on the Now Playing screen. -->
     <string name="spicy_lyrics_toggle">Toggle Spicy Lyrics</string>
     <!-- Translators: Label for text size in the lyrics. -->

@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,11 +44,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -107,11 +111,31 @@ fun MornyeLiquidGlassMiniPlayer(
     val haptics = rememberMetrolistHaptics()
     val config = LocalLiquidGlassConfig.current
     val backdropHost = LocalLiquidGlassBackdropHost.current
+    val sheetContainer = LocalPlayerSheetContainer.current
     val effectiveConfig = if (config.enabled) config else config.copy(enabled = true)
     val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val contentColor = if (darkTheme) Color.White else Color(0xFF121214)
-    val secondaryColor = contentColor.copy(alpha = 0.68f)
+    val contentColor = if (darkTheme) Color.White else Color(0xFF101014)
+    val secondaryColor = contentColor.copy(alpha = if (darkTheme) 0.80f else 0.76f)
     val capsuleShape = CircleShape
+    // Slightly higher frosted opacity on the mini-player keeps title/artist legible over scrolled content.
+    val miniPlayerTint =
+        if (darkTheme) {
+            val base = if (effectiveConfig.pureBlack) Color(0xFF0A0A0D) else Color(0xFF18181D)
+            base.copy(alpha = (0.68f - effectiveConfig.clarityFraction * 0.24f).coerceIn(0.42f, 0.74f))
+        } else {
+            Color(0xFFFCFCFE).copy(alpha = (0.86f - effectiveConfig.clarityFraction * 0.20f).coerceIn(0.62f, 0.90f))
+        }
+    val sheetStyle =
+        remember {
+            PlayerSheetContainerStyle(
+                color = Color.Transparent,
+                cornerRadius = 32.dp,
+                expressive = false,
+                elevation = 0.dp,
+                border = null,
+            )
+        }
+    SideEffect { sheetContainer?.style = sheetStyle }
 
     val layoutDirection = LocalLayoutDirection.current
     val coroutineScope = rememberCoroutineScope()
@@ -139,12 +163,27 @@ fun MornyeLiquidGlassMiniPlayer(
                 .padding(horizontal = 16.dp)
                 .height(64.dp)
                 .then(
+                    if (sheetContainer == null) {
+                        Modifier
+                    } else {
+                        Modifier.onGloballyPositioned { child ->
+                            sheetContainer.coordinates?.takeIf { it.isAttached }?.let { parent ->
+                                sheetContainer.bounds =
+                                    Rect(
+                                        parent.localPositionOf(child, Offset.Zero),
+                                        parent.localPositionOf(child, Offset(child.size.width.toFloat(), child.size.height.toFloat())),
+                                    )
+                            }
+                        }
+                    },
+                ).then(
                     if (backdropHost != null) {
                         Modifier.kyantLiquidGlass(
                             backdrop = backdropHost.backdrop,
                             shape = capsuleShape,
                             config = effectiveConfig,
                             darkTheme = darkTheme,
+                            tintOverride = miniPlayerTint,
                             refractionHeight = 14.dp,
                             refractionAmount = 26.dp,
                             depthEffect = true,
@@ -175,6 +214,7 @@ fun MornyeLiquidGlassMiniPlayer(
                     maxSwellDp = 3.5.dp,
                     maxLeanDp = 3.dp,
                     highlightAlpha = if (darkTheme) 0.16f else 0.24f,
+                    highlightShape = capsuleShape,
                 ).pointerInput(canSkipNext, canSkipPrevious, layoutDirection, swipeThreshold) {
                     detectHorizontalDragGestures(
                         onDragStart = {
@@ -226,6 +266,7 @@ fun MornyeLiquidGlassMiniPlayer(
                 config = effectiveConfig,
                 darkTheme = darkTheme,
                 backdropHost = null,
+                tintOverride = miniPlayerTint,
                 refractionDepth = 0.54f,
                 modifier = Modifier.matchParentSize(),
                 fallbackContent =
@@ -350,7 +391,7 @@ fun MornyeLiquidGlassMiniPlayer(
                         .padding(horizontal = 24.dp, vertical = 3.dp)
                         .height(2.dp)
                         .clip(CircleShape)
-                        .background(contentColor.copy(alpha = 0.14f)),
+                        .background(contentColor.copy(alpha = 0.20f)),
             ) {
                 Box(
                     modifier =
@@ -358,7 +399,7 @@ fun MornyeLiquidGlassMiniPlayer(
                             .fillMaxWidth(frac)
                             .fillMaxHeight()
                             .clip(CircleShape)
-                            .background(contentColor.copy(alpha = 0.72f)),
+                            .background(contentColor.copy(alpha = 0.86f)),
                 )
             }
         }

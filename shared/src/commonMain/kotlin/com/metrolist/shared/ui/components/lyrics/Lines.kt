@@ -1070,7 +1070,15 @@ internal fun InlineLyricsLine(
                     } else {
                         Modifier
                     },
-                ).padding(horizontal = if (spicyLyricsActive) 6.dp else LYRICS_LINE_HORIZONTAL_PADDING, vertical = 12.dp),
+                ).padding(
+                    horizontal =
+                        if (spicyLyricsActive) {
+                            Settings.shared.spicyLyricsHorizontalPadding.coerceIn(0f, 32f).dp
+                        } else {
+                            LYRICS_LINE_HORIZONTAL_PADDING
+                        },
+                    vertical = 12.dp,
+                ),
         contentAlignment =
             when (visualAlignment) {
                 TextAlign.Center -> Alignment.Center

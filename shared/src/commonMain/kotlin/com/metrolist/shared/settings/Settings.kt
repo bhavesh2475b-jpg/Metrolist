@@ -195,6 +195,7 @@ import com.metrolist.shared.constants.SpicyLyricsDynamicGlowBgKey
 import com.metrolist.shared.constants.SpicyLyricsEnabledKey
 import com.metrolist.shared.constants.SpicyLyricsFadePastLinesKey
 import com.metrolist.shared.constants.SpicyLyricsGlowIntensityKey
+import com.metrolist.shared.constants.SpicyLyricsHorizontalPaddingKey
 import com.metrolist.shared.constants.SpicyLyricsInactiveScaleKey
 import com.metrolist.shared.constants.SpicyLyricsPreviousStyleKey
 import com.metrolist.shared.constants.SpicyLyricsSizeScaleKey
@@ -662,6 +663,7 @@ class Settings(
     var spicyLyricsBlurInactive by preference(SpicyLyricsBlurInactiveKey, true)
     var spicyLyricsDuetPadding by preference(SpicyLyricsDuetPaddingKey, true)
     var spicyLyricsDynamicGlowBg by preference(SpicyLyricsDynamicGlowBgKey, true)
+    var spicyLyricsHorizontalPadding by preference(SpicyLyricsHorizontalPaddingKey, 6f)
 
     fun applySpicyLyricsEnabled(enabled: Boolean) {
         if (enabled) {

@@ -1183,6 +1183,8 @@ fun LyricsView(
             }
         }
 
+        val spicyHorizontalPadding =
+            if (spicyLyricsActive) Settings.shared.spicyLyricsHorizontalPadding.coerceIn(0f, 32f).dp else 12.dp
         val showSpicyAmbientGlow =
             spicyLyricsActive && Settings.shared.spicyLyricsDynamicGlowBg && lyrics.isNotEmpty()
         Box(
@@ -1191,20 +1193,33 @@ fun LyricsView(
                     .fillMaxSize()
                     .drawBehind {
                         if (showSpicyAmbientGlow && size.width > 0f && size.height > 0f) {
-                            val center = Offset(size.width * 0.5f, anchorY.coerceIn(0f, size.height))
-                            val radius = maxOf(size.width, size.height) * 0.58f
-                            if (radius > 1f) {
+                            val centerY = anchorY.coerceIn(0f, size.height)
+                            val center = Offset(size.width * 0.5f, centerY)
+                            val outerRadius = maxOf(size.width, size.height) * 0.68f
+                            if (outerRadius > 1f) {
+                                // Wide soft ambient wash around the active lyric focus plane.
                                 drawRect(
                                     brush =
                                         Brush.radialGradient(
                                             colors =
                                                 listOf(
-                                                    textColor.copy(alpha = 0.085f),
-                                                    textColor.copy(alpha = 0.03f),
+                                                    textColor.copy(alpha = 0.14f),
+                                                    textColor.copy(alpha = 0.06f),
                                                     Color.Transparent,
                                                 ),
                                             center = center,
-                                            radius = radius,
+                                            radius = outerRadius,
+                                        ),
+                                )
+                                // Tighter focal spotlight behind the currently sung line for depth.
+                                drawRect(
+                                    brush =
+                                        Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            ((centerY - size.height * 0.22f) / size.height).coerceIn(0f, 0.45f) to Color.Transparent,
+                                            (centerY / size.height).coerceIn(0.01f, 0.99f) to textColor.copy(alpha = 0.075f),
+                                            ((centerY + size.height * 0.24f) / size.height).coerceIn(0.55f, 1f) to Color.Transparent,
+                                            1f to Color.Transparent,
                                         ),
                                 )
                             }
@@ -1285,6 +1300,7 @@ fun LyricsView(
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
+                                                .padding(horizontal = if (spicyLyricsActive) spicyHorizontalPadding else 0.dp)
                                                 .then(
                                                     if (onShareSelection != null && displayText.isNotBlank()) {
                                                         Modifier
@@ -1314,6 +1330,7 @@ fun LyricsView(
                                             modifier =
                                                 Modifier
                                                     .fillMaxWidth()
+                                                    .padding(horizontal = if (spicyLyricsActive) spicyHorizontalPadding else 0.dp)
                                                     .padding(top = 16.dp),
                                         ) {
                                             if (validSongwriters.isNotEmpty()) {
@@ -1668,7 +1685,7 @@ fun LyricsView(
                                                     modifier =
                                                         Modifier
                                                             .fillMaxWidth()
-                                                            .padding(horizontal = if (spicyLyricsActive) 6.dp else 12.dp)
+                                                            .padding(horizontal = spicyHorizontalPadding)
                                                             .padding(top = 8.dp, bottom = 32.dp),
                                                 ) {
                                                     if (listItem.songwriters.isNotEmpty()) {

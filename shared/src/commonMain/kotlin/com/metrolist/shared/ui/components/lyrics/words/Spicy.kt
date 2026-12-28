@@ -59,41 +59,43 @@ internal const val SPICY_STYLE_BLOOM = "BLOOM"
 private val SpicyGlowFillBrush = SolidColor(Color.White.copy(alpha = 0f))
 
 // Spring physics constants modeled after Spicy Lyrics' Spring and Bloom visual styles.
-private const val SPRING_Y_DAMPING = 0.40f
-private const val SPRING_Y_FREQ = 1.45f
-private const val SPRING_SCALE_DAMPING = 0.64f
-private const val SPRING_SCALE_FREQ = 0.88f
-private const val SPRING_GLOW_DAMPING = 0.56f
-private const val SPRING_GLOW_FREQ = 1.18f
-private const val SPRING_LIFT_PEAK_EM = -0.052f
-private const val SPRING_IDLE_Y_EM = 0.012f
-private const val SPRING_SWIPE_EDGE = 0.24f
-private const val SPRING_GLOW_ALPHA = 0.78f
-private const val SPRING_PEAK_SCALE = 1.05f
-private const val SPRING_EMPHASIS_SCALE = 1.12f
-private const val SPRING_TILT_DEG = 1.6f
+private const val SPRING_Y_DAMPING = 0.36f
+private const val SPRING_Y_FREQ = 1.68f
+private const val SPRING_SCALE_DAMPING = 0.58f
+private const val SPRING_SCALE_FREQ = 1.02f
+private const val SPRING_GLOW_DAMPING = 0.52f
+private const val SPRING_GLOW_FREQ = 1.24f
+private const val SPRING_LIFT_PEAK_EM = -0.118f
+private const val SPRING_IDLE_Y_EM = 0.028f
+private const val SPRING_SWIPE_EDGE = 0.28f
+private const val SPRING_GLOW_ALPHA = 0.86f
+private const val SPRING_PEAK_SCALE = 1.078f
+private const val SPRING_EMPHASIS_SCALE = 1.165f
+private const val SPRING_TILT_DEG = 2.4f
 
-private const val BLOOM_Y_DAMPING = 0.52f
-private const val BLOOM_Y_FREQ = 1.15f
-private const val BLOOM_SCALE_DAMPING = 0.80f
-private const val BLOOM_SCALE_FREQ = 0.92f
-private const val BLOOM_LIFT_PEAK_EM = -0.036f
-private const val BLOOM_IDLE_Y_EM = 0.01f
-private const val BLOOM_SWIPE_EDGE = 0.44f
-private const val BLOOM_GLOW_ALPHA = 0.42f
-private const val BLOOM_PEAK_SCALE = 1.036f
-private const val BLOOM_EMPHASIS_SCALE = 1.075f
-private const val BLOOM_TILT_DEG = 0.75f
+private const val BLOOM_Y_DAMPING = 0.46f
+private const val BLOOM_Y_FREQ = 1.28f
+private const val BLOOM_SCALE_DAMPING = 0.72f
+private const val BLOOM_SCALE_FREQ = 0.98f
+private const val BLOOM_LIFT_PEAK_EM = -0.084f
+private const val BLOOM_IDLE_Y_EM = 0.022f
+private const val BLOOM_SWIPE_EDGE = 0.48f
+private const val BLOOM_GLOW_ALPHA = 0.52f
+private const val BLOOM_PEAK_SCALE = 1.055f
+private const val BLOOM_EMPHASIS_SCALE = 1.11f
+private const val BLOOM_TILT_DEG = 1.2f
 
-private const val EMPHASIS_MIN_MS = 480f
-private const val BREATHE_MIN_MS = 700f
-private const val GLOW_HOLD_MIN_MS = 360f
-private const val GLOW_MAX_DURATION_MS = 1900f
-private const val SPRING_SETTLE_MS = 820f
-private const val FINISH_MS = 180f
-private const val FADE_OUT_MS = 440f
+private const val EMPHASIS_MIN_MS = 420f
+private const val BREATHE_MIN_MS = 620f
+private const val LETTER_WAVE_MIN_MS = 140f
+private const val GLOW_HOLD_MIN_MS = 220f
+private const val GLOW_MAX_DURATION_MS = 2100f
+private const val SPRING_SETTLE_MS = 860f
+private const val FINISH_MS = 190f
+private const val FADE_OUT_MS = 460f
 private const val LINE_SYNC_FADE_MS = 280f
-private const val LETTER_WAVE_SPREAD = 0.55f
+private const val LETTER_WAVE_SPREAD = 0.58f
+private const val LETTER_WAVE_SHORT_SPREAD = 0.42f
 
 private const val KIND_NONE = 0
 private const val KIND_LETTER = 1
@@ -235,14 +237,16 @@ private fun buildSpicyStatics(
             val idxInSyl = runningBySyl[vc.syllableIndex]++
             val count = max(1, countBySyl[vc.syllableIndex])
             out.letterDelayMs[i] =
-                if (count > 1 && durMs >= EMPHASIS_MIN_MS) {
-                    (idxInSyl.toFloat() / (count - 1).toFloat()) * min(durMs * LETTER_WAVE_SPREAD, 520f)
+                if (count > 1 && durMs >= LETTER_WAVE_MIN_MS) {
+                    val spread = if (durMs >= EMPHASIS_MIN_MS) LETTER_WAVE_SPREAD else LETTER_WAVE_SHORT_SPREAD
+                    val maxSpreadMs = if (durMs >= EMPHASIS_MIN_MS) 540f else 320f
+                    (idxInSyl.toFloat() / (count - 1).toFloat()) * min(durMs * spread, maxSpreadMs)
                 } else {
                     0f
                 }
             out.tiltSign[i] = if (idxInSyl % 2 == 0) -1f else 1f
         } else {
-            out.tiltSign[i] = if (i % 2 == 0) -0.5f else 0.5f
+            out.tiltSign[i] = if (i % 2 == 0) -0.55f else 0.55f
         }
 
         val isEmphasised = !first.isLineTimed && durMs >= EMPHASIS_MIN_MS
@@ -252,7 +256,7 @@ private fun buildSpicyStatics(
         val eligibleForGlow = !first.isLineTimed && durMs >= GLOW_HOLD_MIN_MS
         out.hasGlow[i] = eligibleForGlow
         if (eligibleForGlow) {
-            out.glowDurMs[i] = (durMs * 1.28f).coerceIn(GLOW_HOLD_MIN_MS, GLOW_MAX_DURATION_MS)
+            out.glowDurMs[i] = (durMs * 1.38f).coerceIn(GLOW_HOLD_MIN_MS, GLOW_MAX_DURATION_MS)
             out.hasAnyGlow = true
         }
 
@@ -627,27 +631,36 @@ internal fun SpicyWordAnimation(
                             val sec = fxElapsed / 1000f
                             val ySpring = dampedSpring(sec, yDamping, yFreq)
                             val liftTarget = liftPeakEm * fontSizePx
-                            val settleY = if (isBloom) liftTarget * 0.62f else liftTarget * 0.24f
-                            val postEase = ((fxElapsed - 220f) / 580f).coerceIn(0f, 1f)
+                            val holdFrac = if (isBloom) 0.68f else 0.46f
+                            val settleY = liftTarget * holdFrac
+                            val postEase = ((fxElapsed - 240f) / 620f).coerceIn(0f, 1f)
                             val blendedLift = liftTarget + (settleY - liftTarget) * postEase
-                            ty = (idleYEm * fontSizePx) + (blendedLift - idleYEm * fontSizePx) * ySpring
+                            // Keep a gentle float during sustained notes and relax back to baseline on exit fade.
+                            val rawTy = (idleYEm * fontSizePx) + (blendedLift - idleYEm * fontSizePx) * ySpring
+                            ty = rawTy * fadeOpacity + (idleYEm * fontSizePx) * (1f - fadeOpacity)
 
                             val peakScale = if (spicyStatics.emphasise[i]) emphasisPeakScale else standardPeakScale
                             val sSpring = dampedSpring(sec, scaleDamping, scaleFreq)
-                            val decay = exp(-sec * 2.2f)
-                            val pulseScale = inactiveScale + (1f - inactiveScale) * sSpring.coerceIn(0f, 1.35f)
-                            val swellBonus = (peakScale - 1f) * sin((sec * 4.5f).coerceIn(0f, PI.toFloat())) * decay
+                            val decay = exp(-sec * 1.95f)
+                            val pulseScale = inactiveScale + (1f - inactiveScale) * sSpring.coerceIn(0f, 1.38f)
+                            val swellBonus = (peakScale - 1f) * sin((sec * 4.6f).coerceIn(0f, PI.toFloat())) * decay
                             val breatheBonus =
                                 if (spicyStatics.breathe[i] && fxElapsed < spicyStatics.durMs[i]) {
-                                    0.024f * sin(sec * 5.2f) * (1f - (fxElapsed / spicyStatics.durMs[i]).coerceIn(0f, 1f))
+                                    0.032f * sin(sec * 5.0f) * (1f - (fxElapsed / spicyStatics.durMs[i]).coerceIn(0f, 1f))
                                 } else {
                                     0f
                                 }
-                            clusterScale = (pulseScale + swellBonus + breatheBonus).coerceIn(inactiveScale * 0.96f, 1.22f)
+                            val rawScale = (pulseScale + swellBonus + breatheBonus).coerceIn(inactiveScale * 0.96f, 1.24f)
+                            clusterScale = rawScale * fadeOpacity + inactiveScale * (1f - fadeOpacity)
 
-                            if (spicyStatics.emphasise[i]) {
-                                tiltDeg = spicyStatics.tiltSign[i] * maxTiltDeg * sin((sec * 4.8f).coerceIn(0f, PI.toFloat())) * decay
-                            }
+                            val tiltWeight = if (spicyStatics.emphasise[i]) 1f else 0.48f
+                            tiltDeg =
+                                spicyStatics.tiltSign[i] *
+                                    maxTiltDeg *
+                                    tiltWeight *
+                                    sin((sec * 4.9f).coerceIn(0f, PI.toFloat())) *
+                                    decay *
+                                    fadeOpacity
                         }
 
                         if (pass == 1 && spicyStatics.hasGlow[i] && fxElapsed > 0f) {
@@ -656,8 +669,9 @@ internal fun SpicyWordAnimation(
                                 val gProg = fxElapsed / gDur
                                 val gEnv = spicyGlowEnvelope(gProg)
                                 val gSpring = dampedSpring(fxElapsed / 1000f, SPRING_GLOW_DAMPING, SPRING_GLOW_FREQ)
-                                glowStrength = (gEnv * gSpring.coerceIn(0f, 1.2f)).coerceIn(0f, 1f) * fadeOpacity
-                                glowBlur = fontSizePx * (if (isBloom) 0.22f + 0.34f * gEnv else 0.28f + 0.40f * gEnv)
+                                val emphasisBoost = if (spicyStatics.emphasise[i]) 1f else 0.68f
+                                glowStrength = (gEnv * gSpring.coerceIn(0f, 1.22f) * emphasisBoost).coerceIn(0f, 1f) * fadeOpacity
+                                glowBlur = fontSizePx * (if (isBloom) 0.24f + 0.38f * gEnv else 0.30f + 0.46f * gEnv)
                             }
                         }
                     }

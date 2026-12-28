@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -97,26 +98,26 @@ data class LiquidGlassConfig(
     val restingRefractionDepth: Float
         get() = (0.18f + clarityFraction * 0.24f).coerceIn(0.14f, 0.48f)
 
-    /** Body tint alpha scaled inversely with [clarity] so tinted glass stays legible. */
+    /** Body tint alpha scaled inversely with [clarity] so glass stays translucent yet legible over busy content. */
     fun bodyTintAlpha(darkTheme: Boolean): Float =
         if (darkTheme) {
-            (0.50f - clarityFraction * 0.34f).coerceIn(0.14f, 0.56f)
+            (0.66f - clarityFraction * 0.28f).coerceIn(0.36f, 0.72f)
         } else {
-            (0.76f - clarityFraction * 0.38f).coerceIn(0.32f, 0.80f)
+            (0.84f - clarityFraction * 0.24f).coerceIn(0.56f, 0.88f)
         }
 
     fun bodyTintColor(darkTheme: Boolean): Color {
         val base =
             if (darkTheme) {
-                if (pureBlack) Color(0xFF0A0A0C) else Color(0xFF1C1C1E)
+                if (pureBlack) Color(0xFF0A0A0D) else Color(0xFF1A1A20)
             } else {
-                Color(0xFFFFFFFF)
+                Color(0xFFFCFCFE)
             }
         return base.copy(alpha = bodyTintAlpha(darkTheme))
     }
 
     /** Quadratic luma-based body darkening matching Mornye's mornye_motion_glass.frag. */
-    fun bodyShade(darkTheme: Boolean): Float = if (darkTheme) 0.55f else 0.08f
+    fun bodyShade(darkTheme: Boolean): Float = if (darkTheme) 0.62f else 0.12f
 
     companion object {
         const val DEFAULT_CLARITY = 0.75f
@@ -304,7 +305,7 @@ fun Modifier.kyantLiquidGlass(
     layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
 ): Modifier {
     val tint = tintOverride ?: config.bodyTintColor(darkTheme)
-    val effectiveBlur = blurRadiusOverride ?: (config.blurRadiusDp * 0.72f).coerceIn(3.dp, 18.dp)
+    val effectiveBlur = blurRadiusOverride ?: (config.blurRadiusDp * 0.90f).coerceIn(8.dp, 22.dp)
     val supportsLens = shape is CornerBasedShape || shape is AbsoluteRoundedCornerShape
     val rimLightTop =
         if (darkTheme) {
@@ -318,8 +319,8 @@ fun Modifier.kyantLiquidGlass(
         effects = {
             vibrancy()
             colorControls(
-                brightness = if (darkTheme) -0.02f else 0.08f,
-                saturation = if (darkTheme) 1.42f else 1.28f,
+                brightness = if (darkTheme) -0.07f else 0.05f,
+                saturation = if (darkTheme) 1.28f else 1.16f,
             )
             blur(effectiveBlur.toPx())
             if (supportsLens && refractionHeight > 0.dp && refractionAmount > 0.dp) {
@@ -546,9 +547,9 @@ fun LiquidGlassPanel(
 fun LiquidGlassConfig.overlayGlassColor(darkTheme: Boolean): Color =
     if (darkTheme) {
         val base = if (pureBlack) Color(0xFF0A0A0E) else Color(0xFF16161C)
-        base.copy(alpha = (0.78f - clarityFraction * 0.16f).coerceIn(0.58f, 0.84f))
+        base.copy(alpha = (0.86f - clarityFraction * 0.14f).coerceIn(0.70f, 0.90f))
     } else {
-        Color(0xFFFAFAFC).copy(alpha = (0.88f - clarityFraction * 0.14f).coerceIn(0.70f, 0.92f))
+        Color(0xFFFAFAFC).copy(alpha = (0.92f - clarityFraction * 0.10f).coerceIn(0.80f, 0.95f))
     }
 
 /**
@@ -565,6 +566,7 @@ fun Modifier.liquidGlassPress(
     maxSwellDp: Dp = 4.dp,
     maxLeanDp: Dp = 3.dp,
     highlightAlpha: Float = 0.18f,
+    highlightShape: Shape? = null,
 ): Modifier {
     if (!enabled) return this
     return composed {
@@ -643,18 +645,22 @@ fun Modifier.liquidGlassPress(
                 val p = pressAnim.value
                 if (p > 0.01f && pointerPos != Offset.Unspecified) {
                     val radius = max(size.width, size.height) * 0.52f
-                    drawRect(
-                        brush =
-                            Brush.radialGradient(
-                                colors =
-                                    listOf(
-                                        Color.White.copy(alpha = highlightAlpha * p),
-                                        Color.Transparent,
-                                    ),
-                                center = pointerPos,
-                                radius = radius.coerceAtLeast(1f),
-                            ),
-                    )
+                    val brush =
+                        Brush.radialGradient(
+                            colors =
+                                listOf(
+                                    Color.White.copy(alpha = highlightAlpha * p),
+                                    Color.Transparent,
+                                ),
+                            center = pointerPos,
+                            radius = radius.coerceAtLeast(1f),
+                        )
+                    if (highlightShape != null) {
+                        val outline = highlightShape.createOutline(size, layoutDirection, this)
+                        drawOutline(outline = outline, brush = brush)
+                    } else {
+                        drawRect(brush = brush)
+                    }
                 }
             }
     }

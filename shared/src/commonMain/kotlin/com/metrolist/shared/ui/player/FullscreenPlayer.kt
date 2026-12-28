@@ -306,7 +306,7 @@ fun FullscreenPlayerContent(
                             Box(
                                 modifier =
                                     Modifier.padding(
-                                        horizontal = if (isSpicyFullscreen) 6.dp else 24.dp,
+                                        horizontal = if (isSpicyFullscreen) 0.dp else 24.dp,
                                         vertical = 24.dp,
                                     ),
                             ) {

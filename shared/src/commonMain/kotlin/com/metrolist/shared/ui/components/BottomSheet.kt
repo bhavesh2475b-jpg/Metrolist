@@ -75,6 +75,8 @@ import androidx.compose.ui.unit.dp
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
 import com.metrolist.shared.ui.player.LocalPlayerArtworkHandoff
 import com.metrolist.shared.ui.player.PlayerArtworkHandoff
+import com.metrolist.shared.ui.theme.LocalLiquidGlassConfig
+import com.metrolist.shared.ui.theme.mornyeEase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -311,6 +313,7 @@ fun BottomSheet(
                 }.fillMaxSize(),
         content = background,
     )
+    val liquidGlassEnabled = LocalLiquidGlassConfig.current.enabled
     Box(
         modifier =
             modifier
@@ -321,11 +324,12 @@ fun BottomSheet(
                             .toPx()
                             .coerceAtLeast(0f)
                     translationY = y
+                    val p = state.progress.coerceIn(0f, 1f)
                     val bounds = container?.bounds
                     val style = container?.style
                     shape =
                         if (bounds != null && style != null) {
-                            outlineCache.shape(bounds, style, state.progress.coerceIn(0f, 1f))
+                            outlineCache.shape(bounds, style, p)
                         } else {
                             BottomSheetClipShape(
                                 progress = state.progress,
@@ -333,14 +337,19 @@ fun BottomSheet(
                                     if (state.isSettledExpanded) {
                                         0f
                                     } else {
-                                        16.dp.toPx() *
-                                            (1f - state.progress.coerceIn(0f, 1f))
+                                        16.dp.toPx() * (1f - p)
                                     },
                                 collapsedHeaderHeightPx = collapsedHeaderHeight.toPx(),
                             )
                         }
-                    shadowElevation = if (style != null) style.elevation.toPx() * (1f - state.progress.coerceIn(0f, 0.5f) * 2f) else 0f
-                    clip = true
+                    shadowElevation =
+                        if (style != null) {
+                            style.elevation.toPx() * (1f - state.progress.coerceIn(0f, 0.5f) * 2f)
+                        } else {
+                            0f
+                        }
+                    // Keep collapsed Liquid Glass capsule shadow and press-swell unclipped without affecting Material theme.
+                    clip = !(liquidGlassEnabled && p <= 0f)
                 }.onGloballyPositioned { container?.coordinates = it }
                 .drawWithContent {
                     val style = container?.style
@@ -357,12 +366,22 @@ fun BottomSheet(
                             ).createOutline(size, layoutDirection, this)
                         }
                     if (morphCollapsedContainer) {
-                        val color = if (style != null) lerp(style.color.copy(alpha = 1f), expandedColor, progress) else expandedColor
-                        drawOutline(outline, color)
+                        val isGlassCollapsed = liquidGlassEnabled && (style == null || style.color.alpha < 0.99f)
+                        if (isGlassCollapsed) {
+                            if (progress > 0f) {
+                                val fade = mornyeEase(progress)
+                                drawOutline(outline, expandedColor.copy(alpha = fade))
+                            }
+                        } else {
+                            val color = if (style != null) lerp(style.color.copy(alpha = 1f), expandedColor, progress) else expandedColor
+                            drawOutline(outline, color)
+                        }
                     }
                     // The graphicsLayer above already clips to this outline; clipping again doubles the path mask cost.
                     drawContent()
-                    if (style?.border != null && bounds != null && progress < 1f) {
+                    if (style?.border != null && bounds != null && progress < 1f &&
+                        !(liquidGlassEnabled && style.color.alpha < 0.99f)
+                    ) {
                         drawOutline(outline, style.border.brush, alpha = 1f - progress, style = Stroke(style.border.width.toPx() * 2f))
                     }
                 }.then(if (state.isCollapsed && !isDraggableWhenCollapsed) Modifier else dragGestureModifier),

@@ -757,8 +757,8 @@ internal fun TabletPlayerContent(
                             .padding(
                                 top = 72.dp,
                                 bottom = 24.dp,
-                                end = if (isSpicyDrawer) 8.dp else 32.dp,
-                                start = if (isSpicyDrawer) 2.dp else 8.dp,
+                                end = if (isSpicyDrawer) 0.dp else 32.dp,
+                                start = if (isSpicyDrawer) 0.dp else 8.dp,
                             ),
                 ) {
                     if ((!compactWidth && uiState.isLyricsVisible) || lyricsFraction > 0f) {
@@ -1443,7 +1443,14 @@ internal fun LandscapePlayerContent(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(horizontal = if (readingLyrics || isSpicyLandscape) 2.dp else horizontalPadding),
+                        .padding(
+                            horizontal =
+                                when {
+                                    isSpicyLandscape -> 0.dp
+                                    readingLyrics -> 2.dp
+                                    else -> horizontalPadding
+                                },
+                        ),
                 contentAlignment = Alignment.Center,
             ) {
                 val tvArtworkSize = minOf(LandscapePlayerArtworkSize, maxHeight, maxWidth)

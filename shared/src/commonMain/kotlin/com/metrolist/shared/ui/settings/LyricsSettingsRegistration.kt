@@ -295,6 +295,20 @@ internal fun SettingsUiRegistryBuilder.registerLyricsSettings(host: SharedSettin
                 checked = settings.spicyLyricsDynamicGlowBg,
                 enabled = isSpicyActive,
             ) { settings.spicyLyricsDynamicGlowBg = it }
+            inlineSlider(
+                id = "spicyLyricsHorizontalPadding",
+                title = stringResource(Res.string.spicy_lyrics_horizontal_padding),
+                valueLabel =
+                    stringResource(
+                        Res.string.spicy_lyrics_padding_value,
+                        settings.spicyLyricsHorizontalPadding.roundToInt(),
+                    ),
+                value = settings.spicyLyricsHorizontalPadding,
+                defaultValue = settings.defaultValue(settings::spicyLyricsHorizontalPadding),
+                range = 0f..32f,
+                steps = 31,
+                enabled = isSpicyActive,
+            ) { settings.spicyLyricsHorizontalPadding = it.roundToInt().toFloat() }
         }
         group("accessibility", stringResource(Res.string.lyrics_accessibility)) {
             switch(

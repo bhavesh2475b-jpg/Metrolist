@@ -398,6 +398,7 @@ fun <T> AdaptiveNavigationScaffold(
                         Modifier
                             .fillMaxSize()
                             .then(if (floatingBar || slimBar) Modifier.clipToBounds() else Modifier)
+                            .then(if (recordBackdrop && containerColor.alpha > 0f) Modifier.background(containerColor) else Modifier)
                             .liquidGlassBackdropSource(backdropHost, enabled = recordBackdrop),
                     ) {
                         // Custom navigation layouts use the same content color as a Material surface.
