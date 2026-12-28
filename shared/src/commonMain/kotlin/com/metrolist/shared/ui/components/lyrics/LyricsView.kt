@@ -1668,7 +1668,7 @@ fun LyricsView(
                                                     modifier =
                                                         Modifier
                                                             .fillMaxWidth()
-                                                            .padding(horizontal = 12.dp)
+                                                            .padding(horizontal = if (spicyLyricsActive) 6.dp else 12.dp)
                                                             .padding(top = 8.dp, bottom = 32.dp),
                                                 ) {
                                                     if (listItem.songwriters.isNotEmpty()) {

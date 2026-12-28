@@ -2286,6 +2286,11 @@ fun PlayerScreen(
                                         ).padding(horizontal = if (compactLyrics) 10.dp else 24.dp)
                                         .padding(top = 4.dp),
                             ) {
+                                val outerLyricsPad = if (compactLyrics) 10.dp else 24.dp
+                                val isSpicyFullWidth =
+                                    uiState.isLyricsVisible &&
+                                        (Settings.shared.spicyLyricsEnabled ||
+                                            Settings.shared.lyricsAnimationStyle.equals("Spicy", ignoreCase = true))
                                 AnimatedContent(
                                     targetState = uiState.isLyricsVisible,
                                     transitionSpec = {
@@ -2293,7 +2298,37 @@ fun PlayerScreen(
                                             .togetherWith(fadeOut(animationSpec = tween(400)))
                                     },
                                     label = "lyricsToggle",
-                                    modifier = Modifier.weight(1f),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .then(
+                                                if (isSpicyFullWidth) {
+                                                    Modifier.layout { measurable, constraints ->
+                                                        val bleedPx = outerLyricsPad.roundToPx()
+                                                        val fullW =
+                                                            if (constraints.hasBoundedWidth) {
+                                                                constraints.maxWidth + bleedPx * 2
+                                                            } else {
+                                                                constraints.maxWidth
+                                                            }
+                                                        val minW =
+                                                            if (constraints.hasBoundedWidth) {
+                                                                fullW
+                                                            } else {
+                                                                constraints.minWidth
+                                                            }
+                                                        val placeable =
+                                                            measurable.measure(
+                                                                constraints.copy(minWidth = minW, maxWidth = fullW),
+                                                            )
+                                                        layout(constraints.maxWidth, placeable.height) {
+                                                            placeable.placeRelative(-bleedPx, 0)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                 ) { showLyrics ->
                                     if (showLyrics) {
                                         LyricsViewWithPosition(

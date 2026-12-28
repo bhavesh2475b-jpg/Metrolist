@@ -747,11 +747,19 @@ internal fun TabletPlayerContent(
                             alpha = lyricsFraction
                         },
             ) {
+                val isSpicyDrawer =
+                    Settings.shared.spicyLyricsEnabled ||
+                        Settings.shared.lyricsAnimationStyle.equals("Spicy", ignoreCase = true)
                 Column(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .padding(top = 72.dp, bottom = 24.dp, end = 32.dp, start = 8.dp),
+                            .padding(
+                                top = 72.dp,
+                                bottom = 24.dp,
+                                end = if (isSpicyDrawer) 8.dp else 32.dp,
+                                start = if (isSpicyDrawer) 2.dp else 8.dp,
+                            ),
                 ) {
                     if ((!compactWidth && uiState.isLyricsVisible) || lyricsFraction > 0f) {
                         LyricsViewWithPosition(
@@ -1426,12 +1434,16 @@ internal fun LandscapePlayerContent(
                     .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val isSpicyLandscape =
+                uiState.isLyricsVisible &&
+                    (Settings.shared.spicyLyricsEnabled ||
+                        Settings.shared.lyricsAnimationStyle.equals("Spicy", ignoreCase = true))
             BoxWithConstraints(
                 modifier =
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .padding(horizontal = if (readingLyrics) 8.dp else horizontalPadding),
+                        .padding(horizontal = if (readingLyrics || isSpicyLandscape) 2.dp else horizontalPadding),
                 contentAlignment = Alignment.Center,
             ) {
                 val tvArtworkSize = minOf(LandscapePlayerArtworkSize, maxHeight, maxWidth)

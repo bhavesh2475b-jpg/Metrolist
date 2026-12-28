@@ -300,7 +300,16 @@ fun FullscreenPlayerContent(
                 ) {
                     Box(Modifier.fillMaxSize().graphicsLayer { applySheetBackContentTransform(backProgress.value) }) {
                         if (uiState.isLyricsVisible) {
-                            Box(modifier = Modifier.padding(24.dp)) {
+                            val isSpicyFullscreen =
+                                Settings.shared.spicyLyricsEnabled ||
+                                    Settings.shared.lyricsAnimationStyle.equals("Spicy", ignoreCase = true)
+                            Box(
+                                modifier =
+                                    Modifier.padding(
+                                        horizontal = if (isSpicyFullscreen) 6.dp else 24.dp,
+                                        vertical = 24.dp,
+                                    ),
+                            ) {
                                 LyricsViewWithPosition(
                                     viewModel = viewModel,
                                     lyrics = uiState.lyrics,

@@ -1070,7 +1070,7 @@ internal fun InlineLyricsLine(
                     } else {
                         Modifier
                     },
-                ).padding(horizontal = LYRICS_LINE_HORIZONTAL_PADDING, vertical = 12.dp),
+                ).padding(horizontal = if (spicyLyricsActive) 6.dp else LYRICS_LINE_HORIZONTAL_PADDING, vertical = 12.dp),
         contentAlignment =
             when (visualAlignment) {
                 TextAlign.Center -> Alignment.Center
@@ -1091,7 +1091,7 @@ internal fun InlineLyricsLine(
                         if (hasMultipleSingers) {
                             val duetPaddingRatio =
                                 if (spicyLyricsActive && Settings.shared.spicyLyricsDuetPadding) {
-                                    0.14f
+                                    0.07f
                                 } else {
                                     MULTI_SINGER_PADDING_RATIO
                                 }
